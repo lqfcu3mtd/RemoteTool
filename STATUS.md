@@ -1,6 +1,6 @@
 # 开发状态报告
 
-版本：1.8
+版本：1.9
 日期：2026-07-26
 维护者：RemoteTool 团队
 
@@ -8,7 +8,7 @@
 
 ## 当前 Phase
 
-**Phase 6：发布与验证** — 进行中。端到端转发已通过本地大数据量/并发和公开 Web/SSH/SCP 目标验证。2026-07-26 修复 Web 短连接在双方半关闭后不释放的问题，并将并发限制改为服务器可配置的单 Agent 上限（默认128），不限制单映射；dist 已重新构建。
+**Phase 6：发布与验证** — 现有 v0.1.2 数据通路验证继续有效。2026-07-26 已批准下一代 **RemoteM / RemoteS / RemoteE + FRP 统一数据面**架构，设计文档已完成但尚未实施；当前 dist 仍是旧的 RemoteTool/Agent 两端架构。
 
 ## 整体进度
 
@@ -45,6 +45,15 @@
 - 会话限制：不限制单映射；RemoteTool 按 `device_id` 强制单 Agent 上限，默认128、Settings可配置1～4096，OPEN_PENDING/转发中/半关闭均占用额度
 
 ## 已完成（本轮要点，更早历史见 git log）
+
+### 2026-07-26 FRP 三端架构设计（仅设计，尚未实施）
+- 产品命名确定为 RemoteM（管理端）、RemoteS（中继服务端）、RemoteE（现场边缘端）
+- FRP 作为 Direct/Relay 统一数据面，以 Git 子模块引入并由 C++ 程序作为受控子进程运行
+- Direct：RemoteM 运行 frps、RemoteE 运行 frpc，完全不依赖 RemoteS
+- Relay：RemoteS 单个可配置公网 TCP 端口；RemoteE 使用 STCP proxy，RemoteM 使用 visitor
+- Auto：Direct 优先，仅网络可达性错误回退；安全/身份/协议错误禁止静默回退，已有连接不迁移
+- 确定永久控制通道、FRP Store API、端到端安全网关、目标策略、日志审计和五阶段实施边界
+- 正式设计：`docs/superpowers/specs/2026-07-26-frp-three-tier-architecture-design.md`
 
 ### 2026-07-26 Web短连接释放与单Agent上限
 - 修复 `SessionManager` 在 `HalfClosedRemote` 收到本地 EOF 后不进入关闭流程，导致 HTTP `Connection: close` 会话持续泄漏的问题
@@ -93,14 +102,15 @@
 6. server-side TLS 未实现（需 HELLO 后按设备 PSK 升级），当前链路为明文 TCP —— **不要在生产环境使用当前构建**
 7. 每设备 session 数统计未做（Devices 列表无 Sess 列；per-mapping 已有）
 8. `MappingListener` 的 `reuse_address(true)` 在 Windows 上允许两个实例绑定同一映射端口（连接会被随机分发到不同实例）；如需快速重绑定可考虑改用 `SO_EXCLUSIVEADDRUSE` 并加单实例锁
+9. FRP 三端架构目前只有设计文档，子模块、RemoteM/RemoteS/RemoteE 程序、控制通道和新数据面均未实现；不得把设计状态误报为可用功能
 
 ## 下一步（按优先级）
 
-1. PSK 配对协议接通（替换配对码 stub；server-side TLS）
-2. 心跳 `active_sessions` 接真实统计
-3. MSVC 构建复验 + Release 全量回归
-4. 启用/修复 Disabled 集成测试；大规模并发（单Agent 128 echo）与稳定性测试
-5. 每设备 session 统计列
+1. 编写并审核“FRP Runtime 基础”详细实施计划：子模块、构建、二进制校验、进程管理、配置生成和 Store API
+2. 控制与安全平面：永久控制通道、配对、长期身份、端到端安全、策略和审计
+3. Direct 数据面：RemoteM frps、RemoteE TCP proxy、安全网关和内网验收
+4. RemoteS 与 Relay 数据面：单公网端口、server plugin、STCP proxy/visitor
+5. Auto 路由、MSVC/Release、大文件、128 并发、断网恢复和 soak 回归
 
 ## 需要用户决定
 
