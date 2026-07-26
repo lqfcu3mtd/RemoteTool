@@ -4,7 +4,7 @@
 
 ## 当前完成状态（一句话版）
 
-Phase 0–5 完成，Phase 6 进行中：**端到端端口转发已在本机验证通过**（RemoteTool 映射监听 → 隧道 → Agent → 目标 echo，双向 sha256 一致），Agent 侧目标白名单已强制执行；两个 Win32 GUI 可用；MinGW 构建零警告、16/16 ctest 全绿；`tools/build-release.sh` 绿色发布已验证。**链路目前是明文 TCP（server-side TLS 未实现），配对码是 UI 层 stub——这是剩余的主要工作。**
+Phase 0–5 完成，Phase 6 进行中：**端到端端口转发已通过 Web/SSH/SCP 验证**；两个 Win32 GUI 可用；MinGW 构建零警告、16/16 ctest 全绿；`tools/build-release.sh` 绿色发布已验证。Agent 当前不执行目标白名单。**链路目前是明文 TCP（server-side TLS 未实现），配对码是 UI 层 stub——这是剩余的主要工作。**
 
 ## 接手前必读（按顺序）
 
@@ -56,19 +56,19 @@ MSVC 生产验证：`bash tools/msvc-check.sh`（无 vcvars，脚本手动设 IN
   - agent_windows：回调 → `PostMessage(WM_USER)` + 互斥日志队列（定时器排空）。
 - **帧分发模式**（两侧对称）：
   - RemoteTool：`DeviceManager::set_on_unhandled_frame → SessionManager::on_session_frame(session_id, frame)`
-  - Agent：`AgentSessionManager` 接管 `AgentConnection::set_on_frame`；OPEN_SESSION 创建 `AgentSession`（白名单检查、目标连接、超时在其中完成），SESSION_DATA/HALF_CLOSE/CLOSE_SESSION 按 `frame.header.session_id` 路由；断线 `clear_all()`。
+  - Agent：`AgentSessionManager` 接管 `AgentConnection::set_on_frame`；OPEN_SESSION 创建 `AgentSession`（目标连接、超时在其中完成），SESSION_DATA/HALF_CLOSE/CLOSE_SESSION 按 `frame.header.session_id` 路由；断线 `clear_all()`。
 - **隧道共享**：`AgentConnection::tunnel()` 返回 `shared_ptr<TunnelConnection>`，会话可安全持有旧隧道直到关闭。
-- **半关闭状态机**（2026-07-19 修过，勿回退）：`SESSION_DATA` 在 `Connected|HalfClosedLocal` 接收；对端 HALF_CLOSE 在 `HalfClosedLocal` 表示双侧关闭；本地读/转发在 `HalfClosedRemote` 保持开放。
-- **白名单 fail closed**：`TargetWhitelist` 空白名单/无效策略 = 全部拒绝；只接受 IP 字面量，永不解析域名。
+- **半关闭状态机**（2026-07-26 回归覆盖，勿回退）：`SESSION_DATA` 在 `Connected|HalfClosedLocal` 接收；本地读/转发在 `HalfClosedRemote` 保持开放；远端先 HALF_CLOSE、随后本地 EOF 时必须排空本地写队列并删除 Session。
+- **会话上限**：不限制单映射；RemoteTool 按 `device_id` 强制单 Agent 上限（默认128、Settings可配1～4096），`max_sessions_per_mapping` 仅保留兼容旧配置。
+- **目标策略兼容字段**：`agent.json.target_policy` 仍解析和保存，但当前运行路径不执行白名单；不要把它描述成安全边界。
 - **GDI/句柄**：字体等 GDI 对象成成员、WM_DESTROY 释放；MappingListener 销毁经 `asio::post` 延迟到 io 线程（accept 回调持裸 this）。
 - **构建纪律**：`-Wall -Wextra -Wpedantic` 零警告是硬要求；已定义 `_WIN32_WINNT=0x0601`。
 
 ## 遗留任务清单（按优先级）
 
-1. **Settings 对话框支持编辑 `target_policy`**（agent_windows）：当前对话框保存会用手改前的内存配置覆盖 agent.json 的白名单（workaround：手改后重启、不点 OK）。
-2. **PSK 配对协议接通**：替换配对码 UI stub；实现 server-side TLS（HELLO 后按设备 PSK 升级为 mbedTLS PSK + AES-128-GCM；client path 已完成可参考 `src/security/tls_mbedtls.cpp`）。
-3. **心跳 `active_sessions` 接真实统计**（`AgentConnection::send_heartbeat` 目前硬编码 0）。
-4. **MSVC 构建复验**：完整 CMake + mbedTLS + GUI 链接 + Release 回归（上次仅 frame/messages/config_loader 单测过）。
+1. **PSK 配对协议接通**：替换配对码 UI stub；实现 server-side TLS（HELLO 后按设备 PSK 升级为 mbedTLS PSK + AES-128-GCM；client path 已完成可参考 `src/security/tls_mbedtls.cpp`）。
+2. **心跳 `active_sessions` 接真实统计**（`AgentConnection::send_heartbeat` 目前硬编码 0）。
+3. **MSVC 构建复验**：完整 CMake + mbedTLS + GUI 链接 + Release 回归（上次仅 frame/messages/config_loader 单测过）。
 5. **启用/修复 2 个 Disabled 集成测试**：`multi_session_test`（async chain hang）、`agent_session_test::test_bidirectional`；补大规模并发（32/128 echo）与 30 分钟稳定性测试。
 6. **每设备 session 统计列**（Devices 列表加回 Sess 列，需 per-device 计数）。
 

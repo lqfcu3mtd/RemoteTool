@@ -269,7 +269,7 @@ ctest --preset windows-x64-debug
 
 - 使用本地echo server进行双向转发；
 - 0字节、1字节、16KiB、超过16KiB输入分帧；
-- 目标拒绝、超时、不在白名单；
+- 目标拒绝、超时；
 - 本地先关闭、目标先关闭；
 - Tunnel中途断开；
 - Session结束后资源释放。
@@ -287,7 +287,7 @@ ctest --preset windows-x64-debug
 - 同一Agent支持多个映射；
 - 控制队列优先和Session轮询数据队列；
 - 实现高低水位背压；
-- 实现单映射、单Agent并发上限；
+- 实现服务器可配置的单Agent并发上限，不限制单映射；
 - 界面数据模型提供活动连接数；
 - Agent掉线统一关闭活动Session。
 

@@ -684,7 +684,8 @@ void MainWindow::on_create() {
         events_.push([this] { update_status_bar(); });
     });
 
-    sessions_->set_max_sessions(rt_config_.max_sessions_per_mapping);
+    sessions_->set_max_sessions_per_agent(rt_config_.max_sessions_per_agent);
+    devices_->set_max_sessions_per_agent(rt_config_.max_sessions_per_agent);
     acceptor_->start(rt_config_.bind_host,
                      static_cast<std::uint16_t>(rt_config_.agent_port));
     devices_->start_cleanup_timer();
@@ -1430,7 +1431,13 @@ void MainWindow::on_settings() {
         copy.agent_port != rt_config_.agent_port;
     rt_config_ = copy;
     config::save_remote_tool_config("remote_tool.json", rt_config_);
-    sessions_->set_max_sessions(rt_config_.max_sessions_per_mapping);
+    const int max_sessions_per_agent = rt_config_.max_sessions_per_agent;
+    asio::post(*io_, [this, max_sessions_per_agent] {
+        // SessionManager and DeviceManager are owned by the io_context
+        // thread once networking has started.
+        sessions_->set_max_sessions_per_agent(max_sessions_per_agent);
+        devices_->set_max_sessions_per_agent(max_sessions_per_agent);
+    });
     if (listen_changed) {
         // The subtitle keeps showing the address we are actually bound to;
         // the new value applies after restart.

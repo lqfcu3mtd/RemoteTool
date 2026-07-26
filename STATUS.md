@@ -1,14 +1,14 @@
 # 开发状态报告
 
-版本：1.7
-日期：2026-07-21
+版本：1.8
+日期：2026-07-26
 维护者：RemoteTool 团队
 
 > 本文件是项目进度的唯一真实来源。
 
 ## 当前 Phase
 
-**Phase 6：发布与验证** — 进行中。端到端转发已在本机验证通过（python echo + 映射 + Agent 上线，回显 sha256 一致）；绿色发布脚本 `tools/build-release.sh` 已于 2026-07-19 复验通过。2026-07-21 修复隧道数据通路在大数据量/并发下丢数据的 4 个 bug（见下），dist 已重新构建。
+**Phase 6：发布与验证** — 进行中。端到端转发已通过本地大数据量/并发和公开 Web/SSH/SCP 目标验证。2026-07-26 修复 Web 短连接在双方半关闭后不释放的问题，并将并发限制改为服务器可配置的单 Agent 上限（默认128），不限制单映射；dist 已重新构建。
 
 ## 整体进度
 
@@ -23,13 +23,14 @@
 | 6 — 发布与验证 | 🟡 端到端冒烟通过；MSVC 构建与长时间稳定性未验证 |
 | **总计** | **~93%** |
 
-## 构建与测试（最近验证：2026-07-21）
+## 构建与测试（最近验证：2026-07-26）
 
 - 开发构建（MinGW GCC 16.1 + Ninja）：
   `cmake --preset dev-mingw && cmake --build --preset dev-mingw && ctest --preset dev-mingw`
   → 编译器警告/错误 **0**（含两个 GUI 应用；已定义 `_WIN32_WINNT=0x0601`），**16/16 ctest 全绿**（multi_session_test 维持 Disabled）
 - 端到端并发验证（2026-07-21，`.workbuddy/repro/` 的 PowerShell/C# 等价环境，本机无 python）：3 映射顺序 64KB/256KB/1MB + 9 连接并发（128~384KB），经隧道回显 **sha256 全部一致，12/12 通过**；dist release 二进制复测同样 12/12
-- 绿色发布：`bash tools/build-release.sh` → `dist/remote_tool.exe`（1.5 MB）+ `dist/agent.exe`（1.5 MB），仅依赖系统 DLL（KERNEL32/USER32/GDI32/WS2_32/UCRT），无 MinGW 运行时依赖
+- 公开目标端到端验证（2026-07-26）：dist 隧道连续 `Connection: close` Web 请求 **100/100**，UBUS 登录/设备信息、SSH 密码登录、16 MiB SCP 上传下载均通过，双向文件 SHA-256 一致；RemoteTool 日志无 session-limit 拒绝
+- 绿色发布：`bash tools/build-release.sh` → `dist/remote_tool.exe`（1.55 MB）+ `dist/agent.exe`（1.51 MB），仅依赖系统 DLL（KERNEL32/USER32/GDI32/WS2_32/UCRT），无 MinGW 运行时依赖
 - 端到端冒烟：`python tools/smoke_e2e.py` → PASS（256 KiB 随机 + 20 KiB 文本，双连接回显 sha256 一致；脚本自行清理进程与临时目录；2026-07-19 验证，本机 python 已不可用）
 - MSVC x64 /O2（历史验证）：frame_test(49) + messages_test(135) + config_loader_test(24) 通过；完整 MSVC CMake 构建（含 mbedTLS/GUI 链接）未复验
 
@@ -37,12 +38,21 @@
 
 - 核心库 `rmt_core`（`include/rmt/` + `src/`）与 GUI（`apps/`）分层；GUI 线程不触碰 socket，io_context 跑在工作线程
 - RemoteTool 侧帧分发：`DeviceManager::set_on_unhandled_frame → SessionManager::on_session_frame`；本地端口接入：`MappingListener`（Start/Stop 真实启停，`start()` 返回 `ErrorCode`）
-- Agent 侧帧分发：新增 `AgentSessionManager`，接管 `AgentConnection::set_on_frame`，OPEN_SESSION 创建 `AgentSession`（白名单检查/目标连接在其中完成），SESSION_DATA/HALF_CLOSE/CLOSE_SESSION 按 session_id 路由；`AgentConnection::tunnel()` 以 shared_ptr 共享隧道
-- 白名单：agent_windows 按 agent.json `target_policy` 构建 `TargetWhitelist`，空白名单/无效策略 = 全部拒绝（fail closed）
+- Agent 侧帧分发：新增 `AgentSessionManager`，接管 `AgentConnection::set_on_frame`，OPEN_SESSION 创建 `AgentSession`（目标连接在其中完成），SESSION_DATA/HALF_CLOSE/CLOSE_SESSION 按 session_id 路由；`AgentConnection::tunnel()` 以 shared_ptr 共享隧道
+- `target_policy` 字段为旧配置兼容项，当前 Agent 运行路径不再执行目标白名单
 - GUI 线程同步：RemoteTool 用 `EventQueue`（500ms 定时器排空）+ per-mapping 会话计数经 io 线程查询回投；Agent 用 `PostMessage(WM_USER)` + 互斥队列 + 定时器排空
-- 半关闭状态机：SESSION_DATA 在 `Connected|HalfClosedLocal` 接收；对端 HALF_CLOSE 在 `HalfClosedLocal` 触发双侧关闭；本地读/转发在 `HalfClosedRemote` 保持开放（2026-07-19 修复）
+- 半关闭状态机：SESSION_DATA 在 `Connected|HalfClosedLocal` 接收；本地读/转发在 `HalfClosedRemote` 保持开放；远端先 HALF_CLOSE、随后本地 EOF 时排空本地写队列并删除 Session（2026-07-26 回归覆盖）
+- 会话限制：不限制单映射；RemoteTool 按 `device_id` 强制单 Agent 上限，默认128、Settings可配置1～4096，OPEN_PENDING/转发中/半关闭均占用额度
 
 ## 已完成（本轮要点，更早历史见 git log）
+
+### 2026-07-26 Web短连接释放与单Agent上限
+- 修复 `SessionManager` 在 `HalfClosedRemote` 收到本地 EOF 后不进入关闭流程，导致 HTTP `Connection: close` 会话持续泄漏的问题
+- 本地 EOF 时等待远端到本地写队列排空，再关闭 socket 并删除 Session；`HalfClosedRemote` 状态继续接受本地尾部数据
+- 删除运行时单映射连接数限制；改为按 `device_id` 强制单 Agent 上限，默认128，服务器Settings可配置1～4096
+- HELLO_ACK 的 `max_sessions` 改为服务器配置值，不再硬编码128；保留 `max_sessions_per_mapping` JSON字段仅兼容旧配置
+- 自动化回归：半关闭释放、OPEN_PENDING计入额度、不同Agent额度独立、配置边界与HELLO_ACK下发；完整 MinGW 构建及16/16 ctest通过
+- 现场等价复测：公开 Web短连接100/100、Web登录、SSH登录、16 MiB SCP双向及SHA-256均通过
 
 ### 2026-07-21 隧道数据通路修复（大数据量/并发丢数据）
 现场反馈"映射建好但连不上/传不完整"，经本机 3 映射 + 9 连接并发复现，修复 4 个 bug：
@@ -61,13 +71,13 @@
 - 新增 `AgentSessionManager`；`AgentConnection::connection_` 改 shared_ptr + `tunnel()`/`io()` 访问器
 - 修复 SessionManager 半关闭状态机数据丢弃/会话悬挂 bug
 - `MappingListener::start` 返回 `ErrorCode`；`SessionManager::active_sessions_for_mapping()` per-mapping 统计，GUI Conn 列显示真实数字
-- agent_windows 强制执行 `TargetWhitelist`；新增 `tools/smoke_e2e.py` 端到端冒烟
+- 新增 `tools/smoke_e2e.py` 端到端冒烟；`TargetWhitelist` 保留为未接线兼容组件
 
 ### Phase 0–5 已有成果（摘要）
 - 帧编解码、HELLO/HEARTBEAT、Session 全套消息（严格 JSON 校验）
 - TunnelConnection（写串行化 + 连接级控制帧优先、会话级帧 FIFO）、AgentConnection（状态机/看门狗/指数退避重连）
-- Acceptor、DeviceManager（HELLO/心跳/超时清理）、MappingListener、SessionManager（并发上限/背压高低水位 256/128 KiB/掉线清理）
-- AgentSession（白名单→目标连接→双向转发→半关闭）
+- Acceptor、DeviceManager（HELLO/心跳/超时清理）、MappingListener、SessionManager（单Agent并发上限/背压高低水位 256/128 KiB/掉线清理）
+- AgentSession（目标连接→双向转发→半关闭）
 - 配置体系：strict_json + config_schema + atomic_write + config_loader（4 种配置文件，24 项往返测试）
 - DPAPI SecretStore、TargetWhitelist（手写 IP/CIDR 解析，无平台 API 依赖）
 - mbedTLS 2.28.7 vendored（瘦配置，PSK + AES-128-GCM），client path 完成
@@ -76,23 +86,21 @@
 ## 已知限制与遗留风险
 
 1. **配对码仍是 UI 层 stub**：8 位随机码只在 GUI 生成/展示，未与协议侧校验挂钩；设备认证目前仅有 HELLO 中的 device_id（PSK 配对协议未接通）
-2. **Settings 对话框会覆盖手工编辑的 agent.json**：对话框不含 `target_policy` 字段，点 OK 会把外部手改的白名单冲掉（需重启进程重新加载）
-3. `AgentConnection` 心跳的 `active_sessions` 字段仍硬编码 0
-4. 2 个集成测试维持 Disabled：`multi_session_test`（async chain hang）、`agent_session_test::test_bidirectional`（保留为参考，标 `[[maybe_unused]]`）
-5. MSVC 完整构建（mbedTLS + GUI 链接）未复验；30 分钟/8 小时稳定性测试未做
-6. `atomic_write` 无 fsync
-7. server-side TLS 未实现（需 HELLO 后按设备 PSK 升级），当前链路为明文 TCP —— **不要在生产环境使用当前构建**
-8. 每设备 session 数统计未做（Devices 列表无 Sess 列；per-mapping 已有）
-9. `MappingListener` 的 `reuse_address(true)` 在 Windows 上允许两个实例绑定同一映射端口（连接会被随机分发到不同实例）；如需快速重绑定可考虑改用 `SO_EXCLUSIVEADDRUSE` 并加单实例锁
+2. `AgentConnection` 心跳的 `active_sessions` 字段仍硬编码 0
+3. 2 个集成测试维持 Disabled：`multi_session_test`（async chain hang）、`agent_session_test::test_bidirectional`（保留为参考，标 `[[maybe_unused]]`）
+4. MSVC 完整构建（mbedTLS + GUI 链接）未复验；30 分钟/8 小时稳定性测试未做
+5. `atomic_write` 无 fsync
+6. server-side TLS 未实现（需 HELLO 后按设备 PSK 升级），当前链路为明文 TCP —— **不要在生产环境使用当前构建**
+7. 每设备 session 数统计未做（Devices 列表无 Sess 列；per-mapping 已有）
+8. `MappingListener` 的 `reuse_address(true)` 在 Windows 上允许两个实例绑定同一映射端口（连接会被随机分发到不同实例）；如需快速重绑定可考虑改用 `SO_EXCLUSIVEADDRUSE` 并加单实例锁
 
 ## 下一步（按优先级）
 
-1. Settings 对话框支持编辑 `target_policy`（消除手改 JSON 被覆盖的问题）
-2. PSK 配对协议接通（替换配对码 stub；server-side TLS）
-3. 心跳 `active_sessions` 接真实统计
-4. MSVC 构建复验 + Release 全量回归
-5. 启用/修复 2 个 Disabled 集成测试；大规模并发（32/128 echo）与稳定性测试
-6. 每设备 session 统计列
+1. PSK 配对协议接通（替换配对码 stub；server-side TLS）
+2. 心跳 `active_sessions` 接真实统计
+3. MSVC 构建复验 + Release 全量回归
+4. 启用/修复 Disabled 集成测试；大规模并发（单Agent 128 echo）与稳定性测试
+5. 每设备 session 统计列
 
 ## 需要用户决定
 

@@ -13,7 +13,7 @@
 //   11.    Duplicate local_port
 //   12.    mapping_listener.bind_host != 127.0.0.1
 //   13.    heartbeat timeout < 2 * interval
-//   14.    max_sessions_per_agent < max_sessions_per_mapping
+//   14.    max_sessions_per_agent independent range validation
 //   15.    pairing_code non-empty and not 8 digits
 //   16.    Error contains field_path
 //   17.    Compile clean under -Wall -Wextra -Wpedantic (verified by build)
@@ -253,10 +253,30 @@ void run_remote_tool_tests() {
                       "timeout == 2*interval should pass");
     }
 
-    // 14. max_sessions_per_agent < max_sessions_per_mapping
+    // 14. max_sessions_per_agent is independent from the legacy
+    // max_sessions_per_mapping field (which is no longer enforced).
+    {
+        RMT_CHECK_MSG(is_ok(ConfigFileKind::RemoteTool,
+                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":31,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})"),
+                      "per-Agent limit must not depend on per-mapping value");
+    }
     {
         auto e = expect_err(ConfigFileKind::RemoteTool,
-                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":31,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})");
+                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":0,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})");
+        RMT_CHECK(e.has_value());
+        RMT_CHECK(path_contains(*e, "max_sessions_per_agent"));
+    }
+    {
+        RMT_CHECK_MSG(is_ok(ConfigFileKind::RemoteTool,
+                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":1,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})"),
+                      "per-Agent lower boundary 1 should be accepted");
+        RMT_CHECK_MSG(is_ok(ConfigFileKind::RemoteTool,
+                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":4096,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})"),
+                      "per-Agent upper boundary 4096 should be accepted");
+    }
+    {
+        auto e = expect_err(ConfigFileKind::RemoteTool,
+                            R"({"schema_version":1,"agent_listener":{"bind_host":"0.0.0.0","port":4433},"mapping_listener":{"bind_host":"127.0.0.1"},"heartbeat":{"interval_ms":10000,"timeout_ms":30000},"limits":{"max_sessions_per_mapping":32,"max_sessions_per_agent":4097,"max_session_queue_bytes":262144,"max_tunnel_queue_bytes":8388608},"logging":{"level":"info","max_file_bytes":5242880,"retained_files":3}})");
         RMT_CHECK(e.has_value());
         RMT_CHECK(path_contains(*e, "max_sessions_per_agent"));
     }

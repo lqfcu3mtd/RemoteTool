@@ -55,6 +55,7 @@ struct RemoteToolConfig {
     std::string mapping_bind_host = "127.0.0.1";
     int heartbeat_interval_ms = 10000;
     int heartbeat_timeout_ms = 30000;
+    // Kept for schema-v1 compatibility; no runtime per-mapping limit.
     int max_sessions_per_mapping = 32;
     int max_sessions_per_agent = 128;
     int max_session_queue_bytes = 262144;

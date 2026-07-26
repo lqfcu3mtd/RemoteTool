@@ -302,11 +302,11 @@ void AgentSession::start_target_read() {
                         send_session_frame(std::move(frame));
 
                         if (state_ == SessionState::HalfClosedLocal) {
-                            state_ = SessionState::Closed;
-                            logger_.info("AgentSession session_id="
-                                         + std::to_string(session_id_)
-                                         + " fully closed (both sides)");
-                            cleanup();
+                            // The client already half-closed, but DATA frames
+                            // received before its HALF_CLOSE may still be in
+                            // the target write queue. Close only after drain.
+                            close_after_target_write_drain_ = true;
+                            maybe_shutdown_target_write();
                         } else {
                             state_ = SessionState::HalfClosedRemote;
                             logger_.info("AgentSession session_id="
@@ -360,15 +360,14 @@ void AgentSession::handle_half_close(const rmt::protocol::SessionHalfCloseMessag
     // tunnel would be silently dropped. maybe_shutdown_target_write()
     // sends FIN once the queue is empty and no write is in flight.
     target_write_closed_ = true;
-    maybe_shutdown_target_write();
-
     if (state_ == SessionState::Connected) {
         state_ = SessionState::HalfClosedLocal;
     } else if (state_ == SessionState::HalfClosedRemote) {
-        // Both sides half-closed -> fully closed.
-        state_ = SessionState::Closed;
-        cleanup();
+        // Both sides half-closed. DATA frames preceding this HALF_CLOSE are
+        // already queued, so defer cleanup until those writes reach target.
+        close_after_target_write_drain_ = true;
     }
+    maybe_shutdown_target_write();
 }
 
 void AgentSession::maybe_shutdown_target_write() {
@@ -383,6 +382,14 @@ void AgentSession::maybe_shutdown_target_write() {
         target_socket_->shutdown(asio::ip::tcp::socket::shutdown_send, ignored);
     }
     target_write_shutdown_done_ = true;
+
+    if (close_after_target_write_drain_) {
+        close_after_target_write_drain_ = false;
+        logger_.info("AgentSession session_id="
+                     + std::to_string(session_id_)
+                     + " fully closed (both sides)");
+        cleanup();
+    }
 }
 
 void AgentSession::handle_close(const rmt::protocol::CloseSessionMessage& /*msg*/) {
@@ -393,7 +400,6 @@ void AgentSession::handle_close(const rmt::protocol::CloseSessionMessage& /*msg*
     logger_.info("AgentSession session_id=" + std::to_string(session_id_)
                  + " received CLOSE");
 
-    state_ = SessionState::Closed;
     cleanup();
 }
 

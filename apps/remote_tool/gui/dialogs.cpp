@@ -280,7 +280,7 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             set_edit_text(hwnd, IDC_ST_HB_TIMEOUT,
                           std::to_string(ctx->cfg->heartbeat_timeout_ms));
             set_edit_text(hwnd, IDC_ST_MAX_SESS,
-                          std::to_string(ctx->cfg->max_sessions_per_mapping));
+                          std::to_string(ctx->cfg->max_sessions_per_agent));
             return TRUE;
         }
         case WM_COMMAND:
@@ -309,16 +309,16 @@ static INT_PTR CALLBACK SettingsDlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                                L"Validation", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
-                if (sess <= 0 || sess > 1024) {
+                if (sess <= 0 || sess > 4096) {
                     MessageBox(hwnd,
-                               L"Max sessions per mapping must be in 1..1024.",
+                               L"Max sessions per Agent must be in 1..4096.",
                                L"Validation", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
                 ctx->cfg->bind_host = host;
                 ctx->cfg->agent_port = port;
                 ctx->cfg->heartbeat_timeout_ms = hb;
-                ctx->cfg->max_sessions_per_mapping = sess;
+                ctx->cfg->max_sessions_per_agent = sess;
                 EndDialog(hwnd, IDOK);
                 return TRUE;
             }

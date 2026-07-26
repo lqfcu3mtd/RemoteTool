@@ -28,7 +28,7 @@ void test_remote_tool_roundtrip() {
     RemoteToolConfig cfg;
     cfg.agent_port = 12345;
     cfg.heartbeat_interval_ms = 5000;
-    cfg.max_sessions_per_mapping = 10;
+    cfg.max_sessions_per_agent = 321;
 
     auto sr = save_remote_tool_config(path, cfg);
     RMT_CHECK_MSG(save_ok(sr), "save failed");
@@ -38,7 +38,7 @@ void test_remote_tool_roundtrip() {
     auto* loaded = try_get_loaded(lr);
     RMT_CHECK(loaded->agent_port == 12345);
     RMT_CHECK(loaded->heartbeat_interval_ms == 5000);
-    RMT_CHECK(loaded->max_sessions_per_mapping == 10);
+    RMT_CHECK(loaded->max_sessions_per_agent == 321);
     RMT_CHECK(loaded->bind_host == "0.0.0.0");  // default
 
     cleanup(d);

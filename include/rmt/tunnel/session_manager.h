@@ -67,9 +67,14 @@ public:
     // to agent).
     void close_session(std::uint32_t session_id);
 
-    // Phase 3b: concurrency limit per mapping (default 32).
-    void set_max_sessions(int limit) noexcept { max_sessions_ = limit; }
-    int max_sessions() const noexcept { return max_sessions_; }
+    // Maximum number of tracked sessions for one Agent (default 128).
+    // The limit is intentionally independent of mapping_id.
+    void set_max_sessions_per_agent(int limit) noexcept {
+        max_sessions_per_agent_ = limit;
+    }
+    int max_sessions_per_agent() const noexcept {
+        return max_sessions_per_agent_;
+    }
     std::size_t active_session_count() const;
 
     // Number of non-Closed sessions tagged with the given mapping id.
@@ -135,12 +140,14 @@ private:
     void transition_to_closed(std::uint32_t session_id,
                               const std::string& reason);
     void cleanup_session(std::uint32_t session_id);
+    std::size_t tracked_sessions_for_device(
+        const std::string& device_id) const;
 
     asio::io_context& io_;
     DeviceManager& devices_;
     rmt::session::SessionIdAllocator& id_alloc_;
     std::unordered_map<std::uint32_t, SessionEntry> sessions_;
-    int max_sessions_ = 32;  // Phase 3b: per-mapping concurrency limit
+    int max_sessions_per_agent_ = 128;
     std::function<void(std::uint32_t)> on_session_closed_;
     rmt::common::Logger logger_;
 };

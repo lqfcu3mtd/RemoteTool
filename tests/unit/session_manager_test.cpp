@@ -4,6 +4,7 @@
 // Uses a disconnected TunnelConnection (no real TCP) and manually triggers
 // on_session_frame to simulate agent responses.
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -30,6 +31,29 @@ using rmt::tunnel::SessionState;
 using rmt::tunnel::TunnelConnection;
 
 namespace {
+
+using TcpSocket = std::shared_ptr<asio::ip::tcp::socket>;
+
+void start_collect_until_eof(
+    TcpSocket socket,
+    std::shared_ptr<std::vector<std::uint8_t>> received,
+    std::shared_ptr<bool> eof_seen) {
+    auto buf = std::make_shared<std::vector<std::uint8_t>>(16384);
+    socket->async_read_some(asio::buffer(*buf),
+        [socket, received, eof_seen, buf](const asio::error_code& ec,
+                                          std::size_t len) {
+            if (len > 0) {
+                received->insert(received->end(), buf->begin(),
+                                 buf->begin() + static_cast<std::ptrdiff_t>(len));
+            }
+            if (ec == asio::error::eof) {
+                *eof_seen = true;
+                return;
+            }
+            if (ec) return;
+            start_collect_until_eof(socket, received, eof_seen);
+        });
+}
 
 struct Ctx {
     asio::io_context io;
@@ -243,6 +267,73 @@ void test_half_close_remote() {
     c.cleanup_session(s);
 }
 
+// Regression: an HTTP/1.1 Connection: close response commonly makes the
+// target half-close first.  When the local browser then closes its write side,
+// both directions are finished and the Session must be removed instead of
+// remaining forever in HalfClosedRemote.
+void test_remote_half_close_then_local_eof_releases_session() {
+    Ctx c;
+
+    asio::ip::tcp::acceptor acceptor(
+        c.io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    asio::ip::tcp::socket client(c.io);
+    client.connect(acceptor.local_endpoint());
+    auto local_sock = std::make_shared<asio::ip::tcp::socket>(c.io);
+    acceptor.accept(*local_sock);
+
+    auto tunnel = std::make_shared<TunnelConnection>(c.io);
+    const auto sid = c.session_mgr.create_session(
+        "web-agent", tunnel, "web-mapping");
+    RMT_CHECK_MSG(sid != 0, "web session should be created");
+    c.session_mgr.attach_local_socket(sid, local_sock);
+
+    bool closed_fired = false;
+    c.session_mgr.set_on_session_closed(
+        [&](std::uint32_t closed_sid) {
+            if (closed_sid == sid) closed_fired = true;
+        });
+
+    c.session_mgr.on_session_frame(
+        sid, c.make_session_opened(sid, "web-mapping", "127.0.0.1", 80));
+
+    constexpr std::size_t kChunkSize = 16384;
+    constexpr std::size_t kChunkCount = 128;
+    std::vector<std::uint8_t> expected(kChunkSize * kChunkCount);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        expected[i] = static_cast<std::uint8_t>((i * 31 + 7) & 0xFF);
+    }
+    for (std::size_t offset = 0; offset < expected.size();
+         offset += kChunkSize) {
+        c.session_mgr.on_session_frame(
+            sid, c.make_session_data(
+                sid, std::vector<std::uint8_t>(
+                    expected.begin() + static_cast<std::ptrdiff_t>(offset),
+                    expected.begin() + static_cast<std::ptrdiff_t>(offset + kChunkSize))));
+    }
+    c.session_mgr.on_session_frame(sid, c.make_half_close(sid));
+    RMT_CHECK(c.session_mgr.session_state(sid) == SessionState::HalfClosedRemote);
+
+    asio::error_code ignored;
+    client.shutdown(asio::ip::tcp::socket::shutdown_send, ignored);
+    auto received = std::make_shared<std::vector<std::uint8_t>>();
+    auto eof_seen = std::make_shared<bool>(false);
+    auto client_socket = std::make_shared<asio::ip::tcp::socket>(std::move(client));
+    start_collect_until_eof(client_socket, received, eof_seen);
+    c.io.run_for(std::chrono::seconds(5));
+
+    RMT_CHECK_MSG(*received == expected,
+                  "queued target DATA must reach local client before close");
+    RMT_CHECK_MSG(*eof_seen,
+                  "local client should receive EOF after queued target DATA");
+    RMT_CHECK_MSG(closed_fired,
+                  "both half-closes should fire the session closed callback");
+    RMT_CHECK_MSG(c.session_mgr.active_session_count() == 0,
+                  "both half-closes should release the active session");
+
+    client_socket->close(ignored);
+    tunnel->close();
+}
+
 // ===== Test: SESSION_DATA forwarding (agent → local) =====
 void test_session_data_incoming() {
     Ctx c;
@@ -415,6 +506,74 @@ void test_multi_session_independent() {
     c.session_mgr.close_session(s3.id);
 }
 
+// The server limit is per Agent, not global and not per mapping. Pending
+// OPEN_SESSION entries count too, otherwise a slow Agent could bypass the
+// limit by leaving many sessions in Idle/OPEN_PENDING.
+void test_max_sessions_is_enforced_per_agent() {
+    Ctx c;
+    c.session_mgr.set_max_sessions_per_agent(2);
+
+    auto a1 = std::make_shared<TunnelConnection>(c.io);
+    auto a2 = std::make_shared<TunnelConnection>(c.io);
+    auto a3 = std::make_shared<TunnelConnection>(c.io);
+    auto b1 = std::make_shared<TunnelConnection>(c.io);
+
+    const auto sid_a1 = c.session_mgr.create_session(
+        "agent-a", a1, "mapping-one");
+    const auto sid_a2 = c.session_mgr.create_session(
+        "agent-a", a2, "mapping-two");
+    const auto sid_a3 = c.session_mgr.create_session(
+        "agent-a", a3, "mapping-one");
+    const auto sid_b1 = c.session_mgr.create_session(
+        "agent-b", b1, "mapping-one");
+
+    RMT_CHECK_MSG(sid_a1 != 0 && sid_a2 != 0,
+                  "one Agent may create sessions across different mappings");
+    RMT_CHECK_MSG(sid_a3 == 0,
+                  "the same Agent must be rejected after reaching its limit");
+    RMT_CHECK_MSG(sid_b1 != 0,
+                  "another Agent must have an independent session allowance");
+
+    c.session_mgr.close_session(sid_a1);
+    const auto sid_a4 = c.session_mgr.create_session(
+        "agent-a", std::make_shared<TunnelConnection>(c.io), "mapping-three");
+    RMT_CHECK_MSG(sid_a4 != 0,
+                  "releasing a session must restore that Agent's allowance");
+
+    c.session_mgr.close_session(sid_a2);
+    c.session_mgr.close_session(sid_a4);
+    c.session_mgr.close_session(sid_b1);
+}
+
+void test_same_mapping_is_not_limited_at_32_sessions() {
+    Ctx c;
+    c.session_mgr.set_max_sessions_per_agent(40);
+
+    std::vector<std::shared_ptr<TunnelConnection>> tunnels;
+    std::vector<std::uint32_t> session_ids;
+    for (int i = 0; i < 40; ++i) {
+        auto tunnel = std::make_shared<TunnelConnection>(c.io);
+        const auto sid = c.session_mgr.create_session(
+            "agent-one", tunnel, "same-mapping");
+        tunnels.push_back(std::move(tunnel));
+        session_ids.push_back(sid);
+        RMT_CHECK_MSG(sid != 0,
+                      "same mapping must remain available through Agent limit");
+    }
+
+    const auto rejected = c.session_mgr.create_session(
+        "agent-one", std::make_shared<TunnelConnection>(c.io), "same-mapping");
+    RMT_CHECK_MSG(rejected == 0,
+                  "only the per-Agent limit should reject a new session");
+    const auto other_agent = c.session_mgr.create_session(
+        "agent-two", std::make_shared<TunnelConnection>(c.io), "same-mapping");
+    RMT_CHECK_MSG(other_agent != 0,
+                  "another Agent should have an independent allowance");
+
+    for (auto sid : session_ids) c.session_mgr.close_session(sid);
+    c.session_mgr.close_session(other_agent);
+}
+
 }  // namespace
 
 int main() {
@@ -424,6 +583,7 @@ int main() {
     test_close_session_local();
     test_close_session_remote();
     test_half_close_remote();
+    test_remote_half_close_then_local_eof_releases_session();
     test_session_data_incoming();
     test_local_forward_stats();
     test_no_forward_when_not_connected();
@@ -432,6 +592,8 @@ int main() {
     test_ignore_frame_on_closed();
     test_disconnected_tunnel_state();
     test_multi_session_independent();
+    test_max_sessions_is_enforced_per_agent();
+    test_same_mapping_is_not_limited_at_32_sessions();
 
     auto& ctx = rmt::test::ctx();
     std::printf("\nsession_manager_test: %d passed, %d failed\n",

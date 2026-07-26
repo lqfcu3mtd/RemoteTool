@@ -90,6 +90,9 @@ private:
     bool target_read_closed_ = false;
     bool target_write_closed_ = false;
     bool target_write_shutdown_done_ = false;
+    // Both directions are half-closed; cleanup is deferred until all queued
+    // client-to-target writes have completed and target FIN has been sent.
+    bool close_after_target_write_drain_ = false;
     std::function<void(std::uint32_t session_id)> on_closed_;
     std::function<void(std::string)> on_event_;
     rmt::common::Logger logger_;

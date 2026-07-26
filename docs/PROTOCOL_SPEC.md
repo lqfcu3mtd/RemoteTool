@@ -379,8 +379,8 @@ OPEN_PENDING超过 `connect_timeout_ms + 2000` 未收到结果时，RemoteTool�
 
 | 项目 | 默认值 |
 |---|---:|
-| 单映射活动Session | 32 |
-| 单Agent活动Session | 128 |
+| 单映射活动Session | 不单独限制 |
+| 单Agent活动Session | 128（服务器可配置1～4096） |
 | 单个SESSION_DATA | 16 KiB |
 | 单Session待发送数据 | 256 KiB |
 | 单Tunnel全部待发送数据 | 8 MiB |
@@ -388,6 +388,8 @@ OPEN_PENDING超过 `connect_timeout_ms + 2000` 未收到结果时，RemoteTool�
 
 实现要求：
 
+- RemoteTool必须按`device_id`统计尚未释放的Session并执行单Agent上限；
+- `OPEN_PENDING`、转发中和半关闭状态均占用单Agent额度，Session删除后立即归还；
 - 控制帧与数据帧分开排队；
 - 每次写出前优先处理控制帧；
 - 数据帧按Session轮询，禁止某Session长期独占Tunnel；
@@ -411,9 +413,9 @@ OPEN_PENDING超过 `connect_timeout_ms + 2000` 未收到结果时，RemoteTool�
 
 ## 13. 目标访问策略
 
-Agent必须在本地执行目标白名单，RemoteTool不能绕过。
+目标地址和端口来自RemoteTool中保存的映射配置。`target_policy` 为旧配置兼容字段，当前协议运行路径不执行Agent本地白名单。
 
-建议Agent配置：
+兼容字段示例：
 
 ```json
 {
@@ -425,14 +427,7 @@ Agent必须在本地执行目标白名单，RemoteTool不能绕过。
 }
 ```
 
-MVP规则：
-
-- 目标必须同时匹配CIDR和端口；
-- 空白名单表示全部拒绝，不表示全部允许；
-- 不接受域名；
-- 禁止连接RemoteTool自身Agent监听端口，避免明显环路；
-- Windows Gateway Agent由部署配置明确允许现场网段；
-- Linux直连Agent正式默认仅允许 `127.0.0.0/8`。
+兼容规则：字段继续接受并持久化，避免旧 `agent.json` 加载失败；其内容不参与OPEN_SESSION授权判断。
 
 ## 14. TLS-PSK与密钥
 
