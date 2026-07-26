@@ -69,6 +69,7 @@ add_library(rmt_core STATIC
     src/frp/frp_types.cpp
     src/frp/frp_manifest.cpp
     src/frp/frp_binary_verifier.cpp
+    src/frp/runtime_layout.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/protocol/messages.cpp
@@ -82,6 +83,7 @@ add_library(rmt_core STATIC
     src/tunnel/mapping_listener.cpp
     src/platform/windows_sha256.cpp
     src/platform/pe_image_inspector.cpp
+    src/platform/windows_local_app_data.cpp
     src/platform/dpapi_secret_store.cpp
     src/security/tls_mbedtls.cpp
 )
@@ -92,7 +94,8 @@ target_include_directories(rmt_core
         ${CMAKE_SOURCE_DIR}/third_party/asio/asio/include
 )
 
-target_link_libraries(rmt_core PUBLIC ws2_32 mswsock crypt32 bcrypt mbedtls)
+target_link_libraries(rmt_core PUBLIC
+    ws2_32 mswsock crypt32 bcrypt advapi32 shell32 ole32 uuid mbedtls)
 
 # --- 测试 ---
 enable_testing()
@@ -149,6 +152,11 @@ add_executable(frp_binary_verifier_test
     tests/unit/frp_binary_verifier_test.cpp)
 target_link_libraries(frp_binary_verifier_test PRIVATE rmt_core)
 add_test(NAME frp_binary_verifier_test COMMAND frp_binary_verifier_test)
+
+# runtime_layout_test
+add_executable(runtime_layout_test tests/unit/runtime_layout_test.cpp)
+target_link_libraries(runtime_layout_test PRIVATE rmt_core)
+add_test(NAME runtime_layout_test COMMAND runtime_layout_test)
 
 # atomic_write_test
 add_executable(atomic_write_test tests/unit/atomic_write_test.cpp)
