@@ -6,6 +6,12 @@ project(RemoteTool
     DESCRIPTION "Remote Maintenance Tunnel Tool"
 )
 
+set(RMT_FRP_VERSION "0.69.1" CACHE STRING "Pinned FRP release version" FORCE)
+set(RMT_FRP_COMMIT
+    "8dd26c6961f2f4ca657dcd7fbfb3a4e8c3d48fbb"
+    CACHE STRING "Pinned FRP upstream commit" FORCE)
+set(RMT_FRP_TARGET "windows-amd64" CACHE STRING "Pinned FRP build target" FORCE)
+
 # --- C++ 标准 ---
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +90,18 @@ target_link_libraries(rmt_core PUBLIC ws2_32 mswsock crypt32 mbedtls)
 
 # --- 测试 ---
 enable_testing()
+
+find_package(Git REQUIRED)
+add_test(
+    NAME frp_dependency_contract_test
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
+        -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+        -DFRP_SOURCE_DIR=${CMAKE_SOURCE_DIR}/third_party/frp
+        -DRMT_FRP_VERSION=${RMT_FRP_VERSION}
+        -DRMT_FRP_COMMIT=${RMT_FRP_COMMIT}
+        -DRMT_FRP_TARGET=${RMT_FRP_TARGET}
+        -P ${CMAKE_SOURCE_DIR}/tests/cmake/frp_dependency_contract_test.cmake)
 
 # frame_test
 add_executable(frame_test tests/unit/frame_test.cpp)
