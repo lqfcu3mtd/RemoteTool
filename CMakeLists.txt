@@ -69,8 +69,8 @@ add_library(rmt_core STATIC
     src/config/config_loader.cpp
     src/frp/frp_types.cpp
     src/frp/frp_manifest.cpp
-    src/frp/frp_binary_verifier.cpp
-    src/frp/runtime_layout.cpp
+    src/platform/windows_frp_binary_verifier.cpp
+    src/platform/windows_runtime_layout.cpp
     src/frp/runtime_secret_material.cpp
     src/frp/product_state_store.cpp
     src/security/target_whitelist.cpp
