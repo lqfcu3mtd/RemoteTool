@@ -62,9 +62,11 @@ add_library(rmt_core STATIC
     src/protocol/frame.cpp
     src/common/log.cpp
     src/config/strict_json.cpp
+    src/config/json_writer.cpp
     src/config/atomic_write.cpp
     src/config/config_schema.cpp
     src/config/config_loader.cpp
+    src/frp/frp_types.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/protocol/messages.cpp
@@ -122,6 +124,16 @@ add_test(NAME log_test COMMAND log_test)
 add_executable(strict_json_test tests/unit/strict_json_test.cpp)
 target_link_libraries(strict_json_test PRIVATE rmt_core)
 add_test(NAME strict_json_test COMMAND strict_json_test)
+
+# frp_types_test
+add_executable(frp_types_test tests/unit/frp_types_test.cpp)
+target_link_libraries(frp_types_test PRIVATE rmt_core)
+add_test(NAME frp_types_test COMMAND frp_types_test)
+
+# json_writer_test
+add_executable(json_writer_test tests/unit/json_writer_test.cpp)
+target_link_libraries(json_writer_test PRIVATE rmt_core)
+add_test(NAME json_writer_test COMMAND json_writer_test)
 
 # atomic_write_test
 add_executable(atomic_write_test tests/unit/atomic_write_test.cpp)
