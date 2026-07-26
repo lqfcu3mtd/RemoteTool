@@ -44,6 +44,16 @@ rmt::frp::FrpRuntimeError architecture_error(
     };
 }
 
+rmt::frp::FrpRuntimeError embedded_architecture_error(
+    const std::string& reason) {
+    return {
+        rmt::frp::FrpRuntimeErrorCode::ArchitectureMismatch,
+        "invalid embedded Windows x64 PE image: " + reason,
+        0,
+        0,
+    };
+}
+
 class UniqueFileHandle {
 public:
     explicit UniqueFileHandle(HANDLE handle) noexcept : handle_(handle) {}
@@ -165,6 +175,49 @@ rmt::frp::FrpResult<PeImageInfo> PeImageInspector::inspect(
             path, "COFF machine is not IMAGE_FILE_MACHINE_AMD64 (0x8664)");
     }
 
+    return PeImageInfo{machine, pe_offset};
+}
+
+rmt::frp::FrpResult<PeImageInfo> PeImageInspector::inspect(
+    const std::uint8_t* data, std::size_t size) {
+    if (data == nullptr && size != 0) {
+        return rmt::frp::FrpRuntimeError{
+            rmt::frp::FrpRuntimeErrorCode::InvalidArgument,
+            "embedded PE view has null data with a non-zero size", 0, 0};
+    }
+    if (size < kDosHeaderSize) {
+        return embedded_architecture_error("truncated DOS header");
+    }
+    if (data[0] != 'M' || data[1] != 'Z') {
+        return embedded_architecture_error("DOS magic is not MZ");
+    }
+
+    const std::uint32_t pe_offset = read_u32_le(data + 0x3cU);
+    if (pe_offset < kDosHeaderSize) {
+        return embedded_architecture_error(
+            "e_lfanew points inside the DOS header");
+    }
+    if (pe_offset > kMaximumPeOffset) {
+        return embedded_architecture_error(
+            "e_lfanew exceeds the 1 MiB limit");
+    }
+    if (static_cast<std::uint64_t>(pe_offset) > size ||
+        static_cast<std::uint64_t>(size) -
+                static_cast<std::uint64_t>(pe_offset) <
+            kPeSignatureAndCoffHeaderSize) {
+        return embedded_architecture_error("truncated PE or COFF header");
+    }
+
+    const std::uint8_t* pe_header = data + pe_offset;
+    if (pe_header[0] != 'P' || pe_header[1] != 'E' ||
+        pe_header[2] != 0 || pe_header[3] != 0) {
+        return embedded_architecture_error("PE signature is invalid");
+    }
+    const std::uint16_t machine = read_u16_le(pe_header + 4U);
+    if (machine != kAmd64Machine) {
+        return embedded_architecture_error(
+            "COFF machine is not IMAGE_FILE_MACHINE_AMD64 (0x8664)");
+    }
     return PeImageInfo{machine, pe_offset};
 }
 

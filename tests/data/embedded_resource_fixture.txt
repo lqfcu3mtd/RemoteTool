@@ -1,0 +1,3 @@
+RemoteTool embedded RCDATA fixture
+The bytes in this file must be returned exactly, with no external-file fallback.
+fixture-version=1

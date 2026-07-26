@@ -19,7 +19,19 @@ public:
         std::chrono::milliseconds timeout) = 0;
 };
 
-class FrpBinaryVerifier {
+// Full on-disk verifier seam used by the embedded runtime manager. The
+// concrete verifier preserves the trust order size -> SHA-256 -> PE x64 ->
+// --version, so corrupt bytes are never handed to the executable probe.
+class IFrpBinaryVerifier {
+public:
+    virtual ~IFrpBinaryVerifier() = default;
+
+    [[nodiscard]] virtual FrpResult<FrpSuccess> verify(
+        const std::filesystem::path& path, const FrpManifestFile& entry,
+        std::string_view expected_version) const = 0;
+};
+
+class FrpBinaryVerifier final : public IFrpBinaryVerifier {
 public:
     explicit FrpBinaryVerifier(
         IExecutableVersionProbe& version_probe,
@@ -28,7 +40,7 @@ public:
 
     [[nodiscard]] FrpResult<FrpSuccess> verify(
         const std::filesystem::path& path, const FrpManifestFile& entry,
-        std::string_view expected_version) const;
+        std::string_view expected_version) const override;
 
 private:
     IExecutableVersionProbe& version_probe_;

@@ -560,6 +560,8 @@
 
   函数必须校验 bundle 清单存在、角色所需文件齐全，并生成只引用绝对构建输入路径的 `.rc`。每个角色同时内嵌由 `docs/THIRD_PARTY.md` 和上游 LICENSE/NOTICE 状态生成的 third-party notices 资源，供未来 About 界面展示；上游没有 NOTICE 文件时明确写“upstream has no NOTICE file”，不得伪造。默认 C++ build 只定义函数，不触发 Go 构建；只有调用者显式设置 `RMT_FRP_BUNDLE_DIR` 并调用函数时才嵌入真实 FRP。
 
+  Task 6 不提前生成角色裁剪清单或重算裁剪后的 bundle hash：传入的 manifest 必须已经与 `ROLE` 的精确二进制集合一致。Task 1 生成的完整 bundle 可直接用于 RemoteM；将该完整清单用于 RemoteS/RemoteE 必须配置失败。真实 bundle 的自动角色裁剪与 hash 重算仍由 Task 11 实现。
+
 - [ ] **Step 7: 运行测试**
 
   Run: `ctest --test-dir build -R "^(embedded_runtime_manager|win32_resource_source)_test$" --output-on-failure`

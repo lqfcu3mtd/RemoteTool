@@ -1,0 +1,11 @@
+// Configured with configure_file(@ONLY). The fixture path must be absolute so
+// resource compilation never depends on the build process working directory.
+#define RC_INVOKED 1
+#include "rmt/frp/frp_resource_ids.h"
+
+#ifndef RMT_EMBEDDED_RESOURCE_FIXTURE_PATH
+#define RMT_EMBEDDED_RESOURCE_FIXTURE_PATH \
+    "@RMT_EMBEDDED_RESOURCE_FIXTURE_PATH@"
+#endif
+
+RMT_FRP_MANIFEST_RESOURCE_ID RCDATA RMT_EMBEDDED_RESOURCE_FIXTURE_PATH

@@ -48,6 +48,7 @@ add_compile_definitions(ASIO_STANDALONE)
 # Windows Server 2016 x64 (NT 10.0). Defining this explicitly also suppresses
 # Asio's fallback warning when _WIN32_WINNT is otherwise undefined.
 if(WIN32)
+    enable_language(RC)
     if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR "RemoteTool supports only x64 Windows builds")
     endif()
@@ -60,6 +61,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 # --- 第三方依赖（Phase 0 占位，后续固定版本） ---
 include(${CMAKE_SOURCE_DIR}/cmake/Dependencies.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/EmbedFrpRuntime.cmake)
 
 # --- rmt_core 静态库 ---
 add_library(rmt_core STATIC
@@ -73,7 +75,11 @@ add_library(rmt_core STATIC
     src/config/config_loader.cpp
     src/frp/frp_types.cpp
     src/frp/frp_manifest.cpp
+    src/frp/embedded_runtime_manager.cpp
     src/platform/windows_frp_binary_verifier.cpp
+    src/platform/win32_resource_source.cpp
+    src/platform/windows_named_mutex.cpp
+    src/platform/windows_runtime_file_ops.cpp
     src/platform/windows_runtime_layout.cpp
     src/frp/runtime_secret_material.cpp
     src/frp/product_state_store.cpp
@@ -167,6 +173,31 @@ add_test(NAME frp_binary_verifier_test COMMAND frp_binary_verifier_test)
 add_executable(runtime_layout_test tests/unit/runtime_layout_test.cpp)
 target_link_libraries(runtime_layout_test PRIVATE rmt_core)
 add_test(NAME runtime_layout_test COMMAND runtime_layout_test)
+
+# embedded_runtime_manager_test
+add_executable(embedded_runtime_manager_test
+    tests/unit/embedded_runtime_manager_test.cpp)
+target_include_directories(embedded_runtime_manager_test PRIVATE
+    ${CMAKE_SOURCE_DIR})
+target_link_libraries(embedded_runtime_manager_test PRIVATE rmt_core)
+add_test(NAME embedded_runtime_manager_test COMMAND embedded_runtime_manager_test)
+
+# win32_resource_source_test
+set(RMT_EMBEDDED_RESOURCE_FIXTURE_PATH
+    "${CMAKE_SOURCE_DIR}/tests/data/embedded_resource_fixture.txt")
+set(RMT_EMBEDDED_RESOURCE_FIXTURE_RC
+    "${CMAKE_BINARY_DIR}/generated/embedded_resource_fixture.rc")
+configure_file(
+    ${CMAKE_SOURCE_DIR}/tests/data/embedded_resource_fixture.rc.in
+    ${RMT_EMBEDDED_RESOURCE_FIXTURE_RC}
+    @ONLY)
+add_executable(win32_resource_source_test
+    tests/integration/win32_resource_source_test.cpp
+    ${RMT_EMBEDDED_RESOURCE_FIXTURE_RC})
+target_compile_definitions(win32_resource_source_test PRIVATE
+    "RMT_EMBEDDED_RESOURCE_FIXTURE_PATH=\"${RMT_EMBEDDED_RESOURCE_FIXTURE_PATH}\"")
+target_link_libraries(win32_resource_source_test PRIVATE rmt_core)
+add_test(NAME win32_resource_source_test COMMAND win32_resource_source_test)
 
 # base64_test
 add_executable(base64_test tests/unit/base64_test.cpp)
