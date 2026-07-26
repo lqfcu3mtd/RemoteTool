@@ -18,7 +18,6 @@ constexpr auto kHeartbeatTimeout = std::chrono::seconds(30);
 constexpr auto kServerVersion = "0.1.0";
 constexpr int kHeartbeatIntervalMs = 10000;
 constexpr int kHeartbeatTimeoutMs = 30000;
-constexpr int kMaxSessions = 128;
 
 }  // namespace
 
@@ -318,7 +317,7 @@ void DeviceManager::send_hello_ack(std::shared_ptr<TunnelConnection> conn,
     ack.server_version = kServerVersion;
     ack.heartbeat_interval_ms = kHeartbeatIntervalMs;
     ack.heartbeat_timeout_ms = kHeartbeatTimeoutMs;
-    ack.max_sessions = accepted ? kMaxSessions : 0;
+    ack.max_sessions = accepted ? max_sessions_per_agent_ : 0;
     ack.error_code = error_code;
     ack.message = message;
 

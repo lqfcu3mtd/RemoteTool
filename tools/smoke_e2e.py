@@ -8,8 +8,7 @@ Topology (all on loopback):
 
 The script:
   1. starts an in-process TCP echo server on 127.0.0.1:19001
-  2. writes rt/ and ag/ config dirs (mapping enabled at startup, whitelist
-     allowing the echo target)
+  2. writes rt/ and ag/ config dirs (mapping enabled at startup)
   3. launches remote_tool.exe and agent_windows.exe
   4. waits for the tunnel + mapping to come up
   5. sends random payloads through 127.0.0.1:10099 and verifies the echo
@@ -30,8 +29,11 @@ import sys
 import threading
 import time
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "build-dev", "bin")
+BIN = os.path.join(ROOT, "build", "bin")
 WORK = os.path.join(ROOT, ".smoke-e2e")
 ECHO_PORT = 19001
 MAP_PORT = 10099

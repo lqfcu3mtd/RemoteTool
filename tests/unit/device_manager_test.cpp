@@ -6,6 +6,7 @@
 // but no real TCP is involved. Test-entry public methods on DeviceManager
 // allow direct injection of parsed messages.
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <functional>
@@ -341,6 +342,53 @@ void test_is_online_unknown() {
                   "device_count should be 0 initially");
 }
 
+// HELLO_ACK is the Agent-visible form of the server-side setting. It must
+// advertise the configured value instead of a hard-coded 128.
+void test_hello_ack_uses_configured_agent_limit() {
+    asio::io_context io;
+    asio::ip::tcp::acceptor acceptor(
+        io, asio::ip::tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
+    asio::ip::tcp::socket client(io);
+    client.connect(acceptor.local_endpoint());
+    asio::ip::tcp::socket server(io);
+    acceptor.accept(server);
+
+    DeviceManager dm(io);
+    dm.set_max_sessions_per_agent(321);
+
+    bool ack_received = false;
+    int advertised_limit = 0;
+    std::array<std::uint8_t, 4096> read_buf{};
+    rmt::protocol::FrameDecoder decoder;
+    client.async_read_some(asio::buffer(read_buf),
+        [&](const asio::error_code& ec, std::size_t len) {
+            if (ec) return;
+            auto decoded = decoder.consume(read_buf.data(), len);
+            for (const auto& frame : decoded.frames) {
+                if (frame.header.type != rmt::protocol::MsgHelloAck) continue;
+                auto result = rmt::protocol::decode_hello_ack(frame);
+                if (auto* ack =
+                        std::get_if<rmt::protocol::HelloAckMessage>(&result)) {
+                    ack_received = true;
+                    advertised_limit = ack->max_sessions;
+                }
+            }
+        });
+
+    auto conn = std::make_shared<TunnelConnection>(io, std::move(server));
+    dm.on_new_connection(conn);
+    dm.handle_hello(conn, make_hello("LIMIT321"));
+    io.run_for(std::chrono::milliseconds(200));
+
+    RMT_CHECK_MSG(ack_received, "configured HELLO_ACK should be received");
+    RMT_CHECK_MSG(advertised_limit == 321,
+                  "HELLO_ACK should advertise configured per-Agent limit");
+
+    asio::error_code ignored;
+    client.close(ignored);
+    conn->close();
+}
+
 int main() {
     test_valid_hello_online();
     test_duplicate_hello_rejected();
@@ -353,6 +401,7 @@ int main() {
     test_selective_timeout();
     test_set_last_frame_time_unknown_id();
     test_is_online_unknown();
+    test_hello_ack_uses_configured_agent_limit();
 
     auto& c = rmt::test::ctx();
     std::printf("\ndevice_manager_test: %d passed, %d failed\n",

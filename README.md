@@ -2,7 +2,7 @@
 
 轻量化反向 TCP 隧道工具。公司工程师通过本机 SSH 客户端或浏览器访问 RemoteTool 的回环端口，RemoteTool 经 Agent 反向连接转发到现场设备。
 
-**当前状态：Phase 6（发布与验证）进行中。端到端端口转发已在本机验证通过；目标白名单已在 Agent 侧生效。链路目前为明文 TCP（server-side TLS 未实现），仅限受信任局域网测试。** 详见 [STATUS.md](STATUS.md)（进度唯一真实来源）。
+**当前状态：Phase 6（发布与验证）进行中。端到端 Web/SSH/SCP 已验证通过。链路目前为明文 TCP（server-side TLS 未实现），仅限受信任网络测试。** 详见 [STATUS.md](STATUS.md)（进度唯一真实来源）。
 
 ## 绿色发布
 
@@ -40,27 +40,14 @@ python tools/smoke_e2e.py     # 端到端冒烟：echo 回显 sha256 校验，�
 2. 点 Devices 区 **+ Add** 添加设备，选中设备后在配对码面板查看/复制配对码（10 分钟有效；当前为 UI 层 stub，PSK 配对协议接通前仅作标识）
 3. 点 Port mappings 区 **+ Add** 添加映射（名称/设备/本地端口/目标地址），状态 Running 即开始监听
 4. 本机连接 `127.0.0.1:<本地端口>` 即可访问现场目标；Start/Stop/Edit/Delete 实时生效
-5. `Settings...`（工具栏或 Edit 菜单）可改监听地址/端口、心跳超时、每映射会话上限（端口变更需重启生效）
+5. `Settings...`（工具栏或 Edit 菜单）可改监听地址/端口、心跳超时、单 Agent 会话上限（端口变更需重启生效）
 
 **Agent**（现场机器）：
 1. 复制 `agent.exe` 到现场机器任意目录，首次双击在同目录生成 `agent.json`
 2. 点 `Settings...`：Device ID 改成工程师给的 ID、Server 改成 RemoteTool 机器的 IP
-3. **编辑 agent.json 的 `target_policy` 白名单**（见下；空白名单 = 全部拒绝，映射不会转发）
-4. 大号状态文字显示绿色 `Online` 即连接成功
+3. 大号状态文字显示绿色 `Online` 即连接成功
 
-> 注意：Agent 的 Settings 对话框目前不含 `target_policy` 字段，点 OK 会用手改前的内存配置覆盖 agent.json——修改白名单后请直接重启 Agent，不要点 Settings 的 OK。
-
-### 白名单（agent.json target_policy）
-
-Agent 侧强制执行，RemoteTool 无法绕过。目标是 IP 字面量 + 端口在 `allowed_ports` + IP 落在 `allowed_cidrs` 才放行；域名一律拒绝。
-
-```json
-"target_policy": {
-  "allowed_cidrs": ["127.0.0.0/8", "192.168.0.0/16"],
-  "allowed_ports": [22, 80, 443],
-  "allow_ipv6": false
-}
-```
+> `agent.json.target_policy` 仅为旧配置兼容字段，当前版本不执行目标白名单；访问范围由 RemoteTool 上保存的映射配置控制。
 
 ### 配置文件
 
@@ -69,7 +56,7 @@ Agent 侧强制执行，RemoteTool 无法绕过。目标是 IP 字面量 + 端�
 | `remote_tool.json` | RemoteTool 机器 | 监听端口、心跳、并发上限（GUI Settings 可编辑） |
 | `devices.json` | RemoteTool 机器 | 已添加的设备（ID + 显示名） |
 | `mappings.json` | RemoteTool 机器 | 端口映射（名称、设备、本地入口、远端目标） |
-| `agent.json` | Agent 机器 | Device ID、Server 地址、`target_policy` 白名单 |
+| `agent.json` | Agent 机器 | Device ID、Server 地址；`target_policy` 为旧兼容字段 |
 
 ## 开发者起点
 
@@ -101,5 +88,5 @@ Agent 侧强制执行，RemoteTool 无法绕过。目标是 IP 字面量 + 端�
 ## 安全声明
 
 - 仅在公司内部受信任局域网中运行；远程设备 IP 直连 RemoteTool，不经过公网。
-- TLS-PSK client path 已完成（mbedTLS 瘦配置），**server-side TLS 未实现，当前构建为明文 TCP 链路**；Agent 侧目标白名单已强制执行（空白名单全拒）。
+- TLS-PSK client path 已完成（mbedTLS 瘦配置），**server-side TLS 未实现，当前构建为明文 TCP 链路**；Agent 当前不执行目标白名单。
 - **不要在生产环境使用当前的明文模式构建**；等 PSK 配对协议接通后再发布。

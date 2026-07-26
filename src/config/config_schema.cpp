@@ -361,9 +361,9 @@ std::optional<ConfigValidationError> validate_remote_tool(const JsonValue& root)
                             "must be an integer");
         }
         long long per_agent = mspa->as_int().value();
-        if (per_agent < per_mapping) {
+        if (per_agent < 1) {
             return make_err("limits.max_sessions_per_agent",
-                            "must be >= max_sessions_per_mapping");
+                            "must be >= 1");
         }
         if (per_agent > 4096) {
             return make_err("limits.max_sessions_per_agent",

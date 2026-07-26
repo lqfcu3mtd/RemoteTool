@@ -79,8 +79,8 @@ RemoteTool/
 | `mapping_listener.bind_host` | MVP必须为`127.0.0.1`，不允许配置为其他值 |
 | `heartbeat.interval_ms` | 1000～60000 |
 | `heartbeat.timeout_ms` | 必须至少为interval的2倍，最大180000 |
-| `max_sessions_per_mapping` | 1～1024 |
-| `max_sessions_per_agent` | 不小于单映射值，最大4096 |
+| `max_sessions_per_mapping` | 兼容旧配置，1～1024；运行时不再限制单映射 |
+| `max_sessions_per_agent` | 1～4096，默认128；由RemoteTool服务器强制执行 |
 | `max_session_queue_bytes` | 65536～4194304 |
 | `max_tunnel_queue_bytes` | 不小于单Session值，最大67108864 |
 | `logging.level` | `debug`、`info`、`warn`、`error` |
@@ -181,7 +181,7 @@ RemoteTool重启后所有待配对短码失效，用户需要重新生成。GUI�
 - `connect_timeout_ms`为1000～30000；
 - `enabled`表示RemoteTool启动后应尝试启动监听；
 - 端口被占用时不修改enabled，运行状态显示ERROR；
-- 目标仍必须通过Agent本地白名单检查。
+- 目标由RemoteTool映射配置指定；Agent当前不执行本地白名单。
 
 ## 7. Windows Agent目录
 
@@ -257,9 +257,7 @@ WindowsAgent/
 - 配对成功后必须原子写入 `device_key_dpapi` 并清空 `pairing_code`；
 - 如果两者都为空，显示“未配置凭据”并停止连接；
 - 如果两者都非空，优先长期密钥并警告配置中仍残留短码；不得回退到短码；
-- `allowed_cidrs`为空表示全部拒绝；
-- `allowed_ports`去重后每项为1～65535；
-- Agent运行期间不从RemoteTool接收永久白名单更新。
+- `target_policy` 及其子字段为旧配置兼容项，仍校验、读取和保存，但当前运行路径忽略其授权含义。
 
 ## 9. 日志轮转
 
@@ -292,4 +290,3 @@ RemoteTool是TCP转发器，不修改HTTP内容。因此必须在README说明：
 - MVP不重写Host、Location、Cookie、HTML或TLS SNI。
 
 遇到此类设备应记录为后续HTTP代理或本地域名映射需求，不能在透明TCP层临时增加内容重写。
-

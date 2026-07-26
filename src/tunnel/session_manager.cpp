@@ -29,17 +29,18 @@ std::uint32_t SessionManager::create_session(
     const std::string& device_id,
     std::shared_ptr<TunnelConnection> tunnel,
     const std::string& mapping_id) {
-    auto sid = id_alloc_.allocate();
-    if (sid == 0) {
-        logger_.error("SessionManager: session ID exhausted");
+    if (tracked_sessions_for_device(device_id) >=
+        static_cast<std::size_t>(max_sessions_per_agent_)) {
+        logger_.warn("SessionManager: Agent " + device_id
+                     + " reached session limit ("
+                     + std::to_string(max_sessions_per_agent_)
+                     + "), rejecting new session");
         return 0;
     }
 
-    // Phase 3b: enforce per-mapping concurrency limit.
-    if (active_session_count() >= static_cast<std::size_t>(max_sessions_)) {
-        logger_.warn("SessionManager: max sessions reached (" +
-                     std::to_string(max_sessions_) + "), rejecting new session");
-        id_alloc_.release(sid);
+    auto sid = id_alloc_.allocate();
+    if (sid == 0) {
+        logger_.error("SessionManager: session ID exhausted");
         return 0;
     }
 
@@ -368,6 +369,13 @@ void SessionManager::start_local_read(std::uint32_t session_id) {
                     }
                     if (s2->state == SessionState::Connected) {
                         s2->state = SessionState::HalfClosedLocal;
+                    } else if (s2->state == SessionState::HalfClosedRemote) {
+                        // The target closed its write side first and the local
+                        // client has now closed the opposite direction. Drain
+                        // any queued target data before releasing the Session.
+                        s2->local_write_shutdown_pending = true;
+                        s2->local_close_after_drain = true;
+                        maybe_finish_local_close(sid);
                     }
                 } else if (ec != asio::error::operation_aborted) {
                     logger_.error("SessionManager: session "
@@ -378,14 +386,17 @@ void SessionManager::start_local_read(std::uint32_t session_id) {
                 return;
             }
 
-            if (len > 0 && s2->state == SessionState::Connected) {
+            if (len > 0 &&
+                (s2->state == SessionState::Connected ||
+                 s2->state == SessionState::HalfClosedRemote)) {
                 std::vector<std::uint8_t> data(
                     s2->read_buf.begin(), s2->read_buf.begin() + len);
                 forward_local_to_agent(sid, std::move(data));
             }
 
             // Continue reading.
-            if (s2->state == SessionState::Connected) {
+            if (s2->state == SessionState::Connected ||
+                s2->state == SessionState::HalfClosedRemote) {
                 start_local_read(sid);
             }
         });
@@ -534,6 +545,19 @@ std::size_t SessionManager::active_sessions_for_mapping(
             entry.state != SessionState::Idle &&
             entry.state != SessionState::Closed)
             ++count;
+    }
+    return count;
+}
+
+std::size_t SessionManager::tracked_sessions_for_device(
+    const std::string& device_id) const {
+    std::size_t count = 0;
+    for (const auto& [id, entry] : sessions_) {
+        (void)id;
+        if (entry.device_id == device_id &&
+            entry.state != SessionState::Closed) {
+            ++count;
+        }
     }
     return count;
 }

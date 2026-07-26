@@ -61,6 +61,12 @@ public:
     void set_on_device_online(std::function<void(const DeviceEntry&)> cb);
     void set_on_device_offline(std::function<void(const DeviceEntry&)> cb);
 
+    // Server-configured limit advertised to the Agent in HELLO_ACK. The
+    // SessionManager independently enforces the same value server-side.
+    void set_max_sessions_per_agent(int limit) noexcept {
+        max_sessions_per_agent_ = limit;
+    }
+
     // ===== Cleanup timer =====
     void start_cleanup_timer();
 
@@ -113,6 +119,8 @@ private:
 
     std::function<void(std::shared_ptr<TunnelConnection>,
                        const rmt::protocol::Frame&)> on_unhandled_frame_;
+
+    int max_sessions_per_agent_ = 128;
 
     rmt::common::Logger logger_;
 };

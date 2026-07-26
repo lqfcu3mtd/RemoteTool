@@ -166,9 +166,9 @@ http://127.0.0.1:18080
 
 默认资源限制：
 
-- 单个映射最多 32 个活动连接；
+- 单个映射不设置独立连接数上限；
 - 单台 Agent 最多 128 个活动连接；
-- 参数可配置；
+- 单 Agent 上限可在RemoteTool服务器端配置为1～4096；
 - 超限时拒绝新连接并记录明确原因。
 
 ## 7. 配对与设备认证
@@ -291,7 +291,7 @@ Linux/OpenWrt Agent 优先方案：
 7. 任意一端关闭，发送 CLOSE_SESSION 并释放两端资源
 ```
 
-目标地址必须来自 RemoteTool 中已保存的映射配置。Agent 可配置目标地址或端口白名单，禁止未授权的任意目标访问。
+目标地址必须来自 RemoteTool 中已保存的映射配置。Agent 的 `target_policy` 仅保留旧配置兼容，当前不参与授权判断。
 
 ## 11. 多路复用与流量控制
 
@@ -365,8 +365,7 @@ Agent
 {
   "listen_host": "0.0.0.0",
   "listen_port": 4433,
-  "max_sessions_per_device": 128,
-  "max_sessions_per_mapping": 32,
+  "max_sessions_per_agent": 128,
   "heartbeat_timeout_seconds": 30
 }
 ```
