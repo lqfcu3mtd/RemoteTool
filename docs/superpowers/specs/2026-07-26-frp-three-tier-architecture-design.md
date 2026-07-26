@@ -22,6 +22,8 @@ RemoteM/RemoteE 不再自行实现业务数据的多路复用和转发协议。�
 
 RemoteS 对公网只开放 **一个可配置 TCP 端口**。端口没有固定值，也不假定为 443。
 
+第一版数据面严格限定为 **TCP-only**。SSH、SCP、普通 HTTP/HTTPS 和其他基于 TCP 的服务都按不透明 TCP 字节流映射；UDP、FRP HTTP/HTTPS vhost 和 SSH Gateway 不进入本轮五个子项目。架构保留类型化扩展边界，但不提前暴露未实现的配置项、GUI 开关或运行时监听。
+
 ## 2. 目标
 
 1. 内网场景只部署 RemoteM 和 RemoteE，即可完成连接和通信；
@@ -36,9 +38,9 @@ RemoteS 对公网只开放 **一个可配置 TCP 端口**。端口没有固定�
 
 ## 3. 非目标
 
-- 不支持 UDP 映射；
+- 第一版不支持 UDP 映射；UDP/SUDP 作为后续独立扩展项目评审；
 - 不承诺 Wi-Fi/4G 切换时保留已有 TCP、SSH、SCP 或 Web 连接；
-- 第一版不使用 XTCP、KCP、QUIC、VirtualNet、HTTP/HTTPS vhost 或 SSH Gateway；
+- 第一版不使用 XTCP、KCP、QUIC、VirtualNet、HTTP/HTTPS vhost 或 SSH Gateway；vhost 与 SSH Gateway 必须在后续独立设计中重新评估公网端口、认证和明文可见性；
 - 不把 FRP Admin UI、Dashboard 或控制插件接口暴露到公网；
 - 不把 `frpc`/`frps` 直接链接为 C++ 动态库；
 - 不在同一活动 TCP 连接上执行 Direct/Relay 无损迁移；
@@ -183,6 +185,20 @@ RemoteE 负责：
 - `TargetPolicy`：RemoteE 侧最终目标校验。
 
 模块之间只通过结构化接口通信。GUI 不直接调用进程 API、HTTP API 或 socket。
+
+### 5.5 TCP-only 边界与扩展预留
+
+第一版采用类型化能力边界，不采用任意字符串、原始 TOML 或空实现占位：
+
+- 产品域模型定义 `MappingTransport`，当前唯一有效值为 `tcp`；
+- 配置未写 `transport` 时按旧配置迁移为 `tcp`，显式写入其他值时返回 `UNSUPPORTED_CAPABILITY`，不得静默降级为 TCP；
+- `FrpConfigGenerator` 当前只接受结构化 `TcpMappingSpec` 和角色化基础配置；Direct 可由它生成 FRP `tcp` proxy，Relay 可生成承载 TCP 字节流的 FRP `stcp` proxy/visitor，生成器内部不得接收 GUI 提供的 TOML 片段；
+- `FrpAdminClient` 负责 HTTP、认证、超时和 FRP 错误映射；proxy/visitor 的业务载荷由独立的类型化构建器产生，避免未来 UDP、vhost 或 SSH Gateway 改动传输层；
+- `FrpProcessSupervisor`、`FrpBinaryVerifier` 和运行目录布局不依赖具体映射类型，未来能力复用同一运行时基础；
+- 运行时公开 `FrpCapabilities`，首版 `tcp=true`，`udp=false`、`http_vhost=false`、`https_vhost=false`、`ssh_gateway=false`；GUI 只显示已实现能力，不显示禁用的占位控件；
+- RemoteS 第一版生成配置时必须明确不设置 UDP、vhost、KCP、QUIC、VirtualNet 或 SSH Gateway 监听项。
+
+后续扩展必须新增独立的结构化配置类型、校验器、生成器和测试，不能扩大 `TcpMappingSpec` 的语义。每项扩展都需要单独规格和实施计划。
 
 ## 6. 永久控制通道
 
@@ -429,6 +445,7 @@ RemoteS/
 - `PROTOCOL_VERSION_ERROR`；
 - `FRP_CONFIG_INVALID`；
 - `FRP_PROXY_START_FAILED`；
+- `UNSUPPORTED_CAPABILITY`；
 - `TARGET_NOT_ALLOWED`；
 - `TARGET_CONNECT_FAILED`；
 - `SESSION_LIMIT_REACHED`；
@@ -484,6 +501,8 @@ RemoteM、RemoteE、RemoteS 均必须落盘并轮转：
 ### 14.1 单元测试
 
 - FRP TOML 生成 golden test；
+- TCP-only 能力表、旧配置默认迁移和非 TCP 显式拒绝；
+- RemoteS 生成配置不包含 UDP、vhost、KCP、QUIC、VirtualNet 或 SSH Gateway 监听项；
 - 非法配置和命令注入拒绝；
 - Store API 请求、认证、超时和错误映射；
 - 子进程崩溃、退避、熔断和父进程退出清理；
@@ -536,6 +555,7 @@ Auto：
 
 - Direct 依赖 RemoteS；
 - RemoteS 需要第二个公网端口；
+- 第一版配置或 GUI 接受非 TCP 映射，或运行时生成额外监听；
 - RemoteS 能读取 HTTP 测试凭证明文；
 - 安全错误触发 Auto 静默回退；
 - Admin/Store/Dashboard 对非回环地址监听；
@@ -554,6 +574,8 @@ Auto：
 5. **Auto 路由与完整回归**：错误分类、路由状态机、故障恢复、性能和 soak。
 
 第一份详细实施计划从子项目 1 开始；每个后续子项目在前一项目验收后单独制定计划。Direct/Relay 的临时联调可以使用隔离测试凭证，但任何可交付构建都必须先完成子项目 2，不得发布明文或共享固定密钥模式。
+
+UDP/SUDP、HTTP/HTTPS vhost 和 SSH Gateway 不包含在上述五个子项目中。完成 TCP-only 架构并通过完整回归后，三项能力分别建立独立规格、威胁模型和实施计划；其中 vhost 与 SSH Gateway 不得默认改变 RemoteS“单个公网 TCP 端口、业务数据不可读”的产品承诺。
 
 ## 16. 外部依据
 

@@ -53,6 +53,7 @@
 - Relay：RemoteS 单个可配置公网 TCP 端口；RemoteE 使用 STCP proxy，RemoteM 使用 visitor
 - Auto：Direct 优先，仅网络可达性错误回退；安全/身份/协议错误禁止静默回退，已有连接不迁移
 - 确定永久控制通道、FRP Store API、端到端安全网关、目标策略、日志审计和五阶段实施边界
+- 第一版明确为 TCP-only；UDP/SUDP、HTTP/HTTPS vhost、SSH Gateway 延后为独立扩展项目。内部仅预留类型化能力边界，配置和 GUI 不暴露未实现开关
 - 正式设计：`docs/superpowers/specs/2026-07-26-frp-three-tier-architecture-design.md`
 
 ### 2026-07-26 Web短连接释放与单Agent上限
