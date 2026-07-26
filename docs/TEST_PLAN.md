@@ -274,7 +274,7 @@ Demo不是性能产品，但需要建立回归基线。建议在普通Windows x6
 
 ## 13. Windows人工验收
 
-Windows 10 x64和Windows 11 x64分别执行：
+Windows 10 x64、Windows 11 x64和Windows Server 2016 x64（桌面体验）分别执行：
 
 1. 解压RemoteTool绿色包；
 2. 双击启动，无管理员提示；
@@ -302,7 +302,7 @@ Windows 10 x64和Windows 11 x64分别执行：
 - Agent掉线后RemoteTool残留不可清理连接；
 - 配置损坏被静默覆盖；
 - 需要管理员权限才能正常启动；
-- Windows 10或11核心验收未执行；
+- Windows 10 x64、Windows 11 x64或Windows Server 2016 x64（桌面体验）任一正式支持基线的核心验收未执行；
 - 第三方许可证未确认。
 
 ## 15. 测试报告模板

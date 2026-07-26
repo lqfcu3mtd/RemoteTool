@@ -386,7 +386,7 @@ ctest --preset windows-x64-debug
 
 ### 任务
 
-- Windows 10 x64、Windows 11 x64实机验证；
+- Windows 10 x64、Windows 11 x64、Windows Server 2016 x64（桌面体验）实机验证；
 - Debug与Release全量测试；
 - 8小时稳定性测试；
 - 反复断网/恢复100次；

@@ -20,8 +20,8 @@
 
 | 项目 | 决定 |
 |---|---|
-| RemoteTool平台 | Windows 10/11 x64 |
-| 第一版Agent | Windows x64 |
+| RemoteTool平台 | 最低 Windows 10 x64；Windows Server 2016 x64（桌面体验）；支持 Windows 11 x64 |
+| 第一版Agent | 最低 Windows 10 x64；Windows Server 2016 x64（桌面体验）；支持 Windows 11 x64 |
 | 后续Agent | Linux/OpenWrt，按CPU和SDK分别构建 |
 | 连接方向 | Agent主动连接RemoteTool |
 | 访问方式 | 工程师使用已有SSH客户端和浏览器 |

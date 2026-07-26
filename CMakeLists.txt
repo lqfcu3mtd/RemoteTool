@@ -19,7 +19,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 # --- 编译选项 ---
 if(MSVC)
-    add_compile_options(/W4 /permissive- /EHsc)
+    add_compile_options(/W4 /permissive- /EHsc /utf-8)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         # /Os   - size optimization
@@ -44,10 +44,14 @@ else()
 endif()
 
 add_compile_definitions(ASIO_STANDALONE)
-# Target Windows 7+ for the Win32/Asio API surface (silences the standalone
-# Asio fallback #warning about _WIN32_WINNT being undefined).
+# Target the minimum supported Windows generation: Windows 10 x64 or
+# Windows Server 2016 x64 (NT 10.0). Defining this explicitly also suppresses
+# Asio's fallback warning when _WIN32_WINNT is otherwise undefined.
 if(WIN32)
-    add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "RemoteTool supports only x64 Windows builds")
+    endif()
+    add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
 endif()
 
 # --- 输出目录 ---
@@ -312,6 +316,10 @@ function(cbmk_shadow_default_manifest target)
         # The spec's "%s" suffix search uses the -B prefix path, not -L.
         target_link_options(${target} PRIVATE
             "-B${RMT_EMPTY_MANIFEST_DIR}")
+    elseif(MSVC)
+        # Both GUI resource scripts already embed manifest resource ID 1.
+        # Disable link.exe's automatic manifest to avoid a duplicate resource.
+        target_link_options(${target} PRIVATE /MANIFEST:NO)
     endif()
 endfunction()
 

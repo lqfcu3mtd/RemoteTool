@@ -12,6 +12,7 @@
 
 - 本计划只实现“子项目 1：FRP Runtime 基础”。不实现 RemoteM/RemoteS/RemoteE 完整 GUI、Direct/Relay/Auto 路由、配对、长期身份、端到端业务加密、目标策略或正式数据映射。
 - FRP 固定为 tag `v0.69.1`、commit `8dd26c6961f2f4ca657dcd7fbfb3a4e8c3d48fbb`、Windows x64、Go `1.25.x`；不得跟随浮动分支或自动下载最新版本。
+- 产品最低运行平台为 Windows 10 x64 和 Windows Server 2016 x64（完整 GUI 需要桌面体验），Windows 11 x64 在支持范围内；不承诺 Windows 7/8/8.1。构建统一定义 `_WIN32_WINNT=0x0A00`、`WINVER=0x0A00`。
 - 默认 C++ 配置/构建不得访问网络。只有显式执行 `tools/build-frp-runtime.ps1 -BootstrapDependencies` 才允许下载 Go 模块。
 - 首版能力表只有 `tcp=true`；UDP/SUDP、HTTP/HTTPS vhost、KCP、QUIC、VirtualNet 和 SSH Gateway 必须返回 `UNSUPPORTED_CAPABILITY`，不得生成隐藏监听或静默降级。
 - 产品发布目录不得出现 FRP、TOML、JSON、证书或日志边车文件。此阶段只提供可复用的资源嵌入函数和单 EXE 集成测试，不生成可交付的三端产品。

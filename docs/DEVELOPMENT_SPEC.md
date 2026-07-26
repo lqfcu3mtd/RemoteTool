@@ -51,7 +51,7 @@ Linux/OpenWrt Agent
 
 ### 3.1 RemoteTool
 
-运行平台：Windows 10、Windows 11，优先支持 x64。
+最低运行平台：Windows 10 x64；Windows Server 部署最低为 Windows Server 2016 x64（需桌面体验）。Windows 11 x64 在支持范围内；Windows 7/8/8.1 不在支持范围。
 
 主要功能：
 
@@ -470,7 +470,7 @@ Windows MVP固定使用mbedTLS，以便后续与Linux/OpenWrt Agent复用协议�
 - 实现基础日志、错误码和配置读取；
 - 生成两个可执行程序。
 
-验收：两个程序可在 Windows x64 Release 模式编译和启动。
+验收：两个程序可在 Windows 10 x64、Windows 11 x64、Windows Server 2016 x64（桌面体验）的 Release 模式编译和启动。
 
 ### Phase 1：基础TCP与协议
 
@@ -537,7 +537,7 @@ Windows MVP固定使用mbedTLS，以便后续与Linux/OpenWrt Agent复用协议�
 
 任务：
 
-- Windows 10/11测试；
+- Windows 10 x64、Windows 11 x64、Windows Server 2016 x64（桌面体验）测试；
 - Release优化；
 - 去除调试符号；
 - 整理配置模板和README；
@@ -571,7 +571,7 @@ MVP完成必须同时满足：
 10. RemoteTool重启后设备和映射配置保留；
 11. 映射默认只监听 `127.0.0.1`；
 12. 正式Demo隧道启用认证、加密和完整性保护；
-13. Windows 10、Windows 11无需安装、无需管理员权限运行。
+13. Windows 10 x64、Windows 11 x64、Windows Server 2016 x64（桌面体验）无需安装、无需管理员权限运行。
 
 ## 20. 第一版非目标
 

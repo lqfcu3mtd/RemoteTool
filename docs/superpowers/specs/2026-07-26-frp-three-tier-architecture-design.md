@@ -363,7 +363,7 @@ RemoteS 只启用 TCP transport：
 - 禁止跟随 `dev`、`main` 或浮动 tag；
 - 记录 Apache-2.0 许可证、NOTICE、源码获取方式和本地修改；
 - FRP 升级必须经过配置兼容、Direct/Relay、性能和安全回归；
-- M/S/E 首版正式支持平台为 Windows 10/11 x64；RemoteS 也可运行在带桌面体验的 Windows Server x64；
+- M/S/E 首版最低支持 Windows 10 x64；Windows 11 x64 在支持范围内；RemoteS 的服务器部署最低为带桌面体验的 Windows Server 2016 x64；Windows 7/8/8.1 不在支持范围；
 - FRP v0.69.1 使用 Go 1.25 工具链，构建环境必须锁定该版本。
 
 ### 9.2 进程隔离
@@ -576,7 +576,7 @@ Auto：
 - 断网恢复 100 次；
 - 30 分钟压力和 8 小时 soak；
 - Windows 10/11 x64 实机；
-- 带桌面体验的 Windows Server x64 实机。
+- 带桌面体验的 Windows Server 2016 x64 实机。
 
 ### 14.3 发布阻断条件
 

@@ -1,7 +1,7 @@
 # 开发状态报告
 
 版本：2.0
-日期：2026-07-26
+日期：2026-07-27
 维护者：RemoteTool 团队
 
 > 本文件是项目进度的唯一真实来源。
@@ -23,19 +23,20 @@
 | 6 — 发布与验证 | 🟡 端到端冒烟通过；MSVC 构建与长时间稳定性未验证 |
 | **总计** | **~93%** |
 
-## 构建与测试（最近验证：2026-07-26）
+## 构建与测试（最近验证：2026-07-27）
 
 - 开发构建（MinGW GCC 16.1 + Ninja）：
   `cmake --preset dev-mingw && cmake --build --preset dev-mingw && ctest --preset dev-mingw`
-  → 编译器警告/错误 **0**（含两个 GUI 应用；已定义 `_WIN32_WINNT=0x0601`），**16/16 ctest 全绿**（multi_session_test 维持 Disabled）
+  → 编译器警告/错误 **0**（含两个 GUI 应用；已定义 `_WIN32_WINNT=0x0A00`、`WINVER=0x0A00`），**25/25 个已执行 CTest 通过**（multi_session_test 维持 Disabled）
 - 端到端并发验证（2026-07-21，`.workbuddy/repro/` 的 PowerShell/C# 等价环境，本机无 python）：3 映射顺序 64KB/256KB/1MB + 9 连接并发（128~384KB），经隧道回显 **sha256 全部一致，12/12 通过**；dist release 二进制复测同样 12/12
 - 公开目标端到端验证（2026-07-26）：dist 隧道连续 `Connection: close` Web 请求 **100/100**，UBUS 登录/设备信息、SSH 密码登录、16 MiB SCP 上传下载均通过，双向文件 SHA-256 一致；RemoteTool 日志无 session-limit 拒绝
 - 绿色发布：`bash tools/build-release.sh` → `dist/remote_tool.exe`（1.55 MB）+ `dist/agent.exe`（1.51 MB），仅依赖系统 DLL（KERNEL32/USER32/GDI32/WS2_32/UCRT），无 MinGW 运行时依赖
 - 端到端冒烟：`python tools/smoke_e2e.py` → PASS（256 KiB 随机 + 20 KiB 文本，双连接回显 sha256 一致；脚本自行清理进程与临时目录；2026-07-19 验证，本机 python 已不可用）
-- MSVC x64 /O2（历史验证）：frame_test(49) + messages_test(135) + config_loader_test(24) 通过；完整 MSVC CMake 构建（含 mbedTLS/GUI 链接）未复验
+- MSVC x64 Debug（2026-07-27）：`rmt_core`、mbedTLS 与两个 GUI 应用已完成 CMake 编译和链接；完整 MSVC CTest 尚未复验。历史 `/O2` 验证中 frame_test(49) + messages_test(135) + config_loader_test(24) 通过
 
 ## 架构要点（交接用）
 
+- 当前最低运行平台为 Windows 10 x64 / Windows Server 2016 x64（完整 GUI 需桌面体验）；Windows 11 x64 在支持范围内，不承诺 Windows 7/8/8.1
 - 核心库 `rmt_core`（`include/rmt/` + `src/`）与 GUI（`apps/`）分层；GUI 线程不触碰 socket，io_context 跑在工作线程
 - RemoteTool 侧帧分发：`DeviceManager::set_on_unhandled_frame → SessionManager::on_session_frame`；本地端口接入：`MappingListener`（Start/Stop 真实启停，`start()` 返回 `ErrorCode`）
 - Agent 侧帧分发：新增 `AgentSessionManager`，接管 `AgentConnection::set_on_frame`，OPEN_SESSION 创建 `AgentSession`（目标连接在其中完成），SESSION_DATA/HALF_CLOSE/CLOSE_SESSION 按 session_id 路由；`AgentConnection::tunnel()` 以 shared_ptr 共享隧道

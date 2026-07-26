@@ -111,7 +111,7 @@ python tools/smoke_e2e.py
 ## 注意事项
 
 - **TLS 未启用**：当前链路为明文 TCP（server-side TLS 待做），仅限受信任局域网；Agent 侧目标白名单已强制执行（空白名单全拒）
-- 两个程序均为 Win32 GUI，Windows 7+ 即可运行
+- 最低运行平台为 Windows 10 x64；Windows Server 部署最低为 Windows Server 2016 x64（需桌面体验）。Windows 11 x64 在支持范围内；Windows 7/8/8.1 不在支持范围
 - `dist/` 下的 Release 版已静态链接运行时（无 DLL 依赖）；`build/bin/` 下的 Debug 版构建后会自动拷贝 MinGW 运行时 DLL 到 exe 旁边
 - 防火墙可能需要允许 4433 端口入站
 

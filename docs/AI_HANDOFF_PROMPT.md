@@ -62,7 +62,7 @@ MSVC 生产验证：`bash tools/msvc-check.sh`（无 vcvars，脚本手动设 IN
 - **会话上限**：不限制单映射；RemoteTool 按 `device_id` 强制单 Agent 上限（默认128、Settings可配1～4096），`max_sessions_per_mapping` 仅保留兼容旧配置。
 - **目标策略兼容字段**：`agent.json.target_policy` 仍解析和保存，但当前运行路径不执行白名单；不要把它描述成安全边界。
 - **GDI/句柄**：字体等 GDI 对象成成员、WM_DESTROY 释放；MappingListener 销毁经 `asio::post` 延迟到 io 线程（accept 回调持裸 this）。
-- **构建纪律**：`-Wall -Wextra -Wpedantic` 零警告是硬要求；已定义 `_WIN32_WINNT=0x0601`。
+- **构建纪律**：`-Wall -Wextra -Wpedantic` 零警告是硬要求；已定义 `_WIN32_WINNT=0x0A00`、`WINVER=0x0A00`。最低运行平台为 Windows 10 x64 / Windows Server 2016 x64（桌面体验），不承诺 Windows 7/8/8.1。
 
 ## 遗留任务清单（按优先级）
 
