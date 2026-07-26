@@ -1,6 +1,6 @@
 # 开发状态报告
 
-版本：1.9
+版本：2.0
 日期：2026-07-26
 维护者：RemoteTool 团队
 
@@ -8,7 +8,7 @@
 
 ## 当前 Phase
 
-**Phase 6：发布与验证** — 现有 v0.1.2 数据通路验证继续有效。2026-07-26 已批准下一代 **RemoteM / RemoteS / RemoteE + FRP 统一数据面**架构，设计文档已完成但尚未实施；当前 dist 仍是旧的 RemoteTool/Agent 两端架构。
+**Phase 6：发布与验证** — 现有 v0.1.2 数据通路验证继续有效。2026-07-26 已批准下一代 **RemoteM / RemoteS / RemoteE + FRP 统一数据面**架构，正式设计和“FRP Runtime 基础”详细实施计划已完成，但新架构尚未开始编码；当前 dist 仍是旧的 RemoteTool/Agent 两端架构。
 
 ## 整体进度
 
@@ -46,7 +46,7 @@
 
 ## 已完成（本轮要点，更早历史见 git log）
 
-### 2026-07-26 FRP 三端架构设计（仅设计，尚未实施）
+### 2026-07-26 FRP 三端架构与 Runtime 实施计划（仅设计，尚未实施）
 - 产品命名确定为 RemoteM（管理端）、RemoteS（中继服务端）、RemoteE（现场边缘端）
 - FRP 作为 Direct/Relay 统一数据面，以 Git 子模块引入并由 C++ 程序作为受控子进程运行
 - Direct：RemoteM 运行 frps、RemoteE 运行 frpc，完全不依赖 RemoteS
@@ -58,6 +58,8 @@
 - 三端分别以单个 EXE 交付，内嵌受控 FRP 二进制和默认配置；运行时释放到 `%LOCALAPPDATA%/<Product>` 并执行版本/架构/SHA-256 校验，产品设置和派生状态不出现在发布目录
 - 三端界面提供详细日志落盘开关；RemoteM/RemoteE 默认仅界面日志，RemoteS 始终保留最小安全审计
 - 正式设计：`docs/superpowers/specs/2026-07-26-frp-three-tier-architecture-design.md`
+- 首个实施计划：`docs/superpowers/plans/2026-07-26-frp-runtime-foundation.md`；拆为 12 个测试先行任务，覆盖 FRP v0.69.1 子模块/构建、单 EXE 资源、私有目录与状态、二进制信任校验、Store API、日志审计、Job Object 子进程和真实 smoke 验收
+- 计划明确不提前实现或误报 Direct/Relay/Auto、配对和端到端安全；子项目 2 安全验收完成前不得发布 FRP 新数据面
 
 ### 2026-07-26 Web短连接释放与单Agent上限
 - 修复 `SessionManager` 在 `HalfClosedRemote` 收到本地 EOF 后不进入关闭流程，导致 HTTP `Connection: close` 会话持续泄漏的问题
@@ -106,11 +108,11 @@
 6. server-side TLS 未实现（需 HELLO 后按设备 PSK 升级），当前链路为明文 TCP —— **不要在生产环境使用当前构建**
 7. 每设备 session 数统计未做（Devices 列表无 Sess 列；per-mapping 已有）
 8. `MappingListener` 的 `reuse_address(true)` 在 Windows 上允许两个实例绑定同一映射端口（连接会被随机分发到不同实例）；如需快速重绑定可考虑改用 `SO_EXCLUSIVEADDRUSE` 并加单实例锁
-9. FRP 三端架构目前只有设计文档，子模块、RemoteM/RemoteS/RemoteE 程序、控制通道和新数据面均未实现；不得把设计状态误报为可用功能
+9. FRP 三端架构目前只有设计文档和 Runtime 详细实施计划；子模块、Runtime 代码、RemoteM/RemoteS/RemoteE 程序、控制通道和新数据面均未实现，不得把计划状态误报为可用功能
 
 ## 下一步（按优先级）
 
-1. 编写并审核“FRP Runtime 基础”详细实施计划：子模块、构建、单 EXE 内嵌/释放、二进制校验、进程管理、产品私有状态、日志路由、配置生成和 Store API
+1. 按 `docs/superpowers/plans/2026-07-26-frp-runtime-foundation.md` 实施“FRP Runtime 基础”，从固定 FRP v0.69.1 子模块和可复现构建开始
 2. 控制与安全平面：永久控制通道、配对、长期身份、端到端安全、策略和审计
 3. Direct 数据面：RemoteM frps、RemoteE TCP proxy、安全网关和内网验收
 4. RemoteS 与 Relay 数据面：单公网端口、server plugin、STCP proxy/visitor
