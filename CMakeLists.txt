@@ -67,6 +67,8 @@ add_library(rmt_core STATIC
     src/config/config_schema.cpp
     src/config/config_loader.cpp
     src/frp/frp_types.cpp
+    src/frp/frp_manifest.cpp
+    src/frp/frp_binary_verifier.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/protocol/messages.cpp
@@ -78,6 +80,8 @@ add_library(rmt_core STATIC
     src/tunnel/agent_session_manager.cpp
     src/tunnel/session_manager.cpp
     src/tunnel/mapping_listener.cpp
+    src/platform/windows_sha256.cpp
+    src/platform/pe_image_inspector.cpp
     src/platform/dpapi_secret_store.cpp
     src/security/tls_mbedtls.cpp
 )
@@ -88,7 +92,7 @@ target_include_directories(rmt_core
         ${CMAKE_SOURCE_DIR}/third_party/asio/asio/include
 )
 
-target_link_libraries(rmt_core PUBLIC ws2_32 mswsock crypt32 mbedtls)
+target_link_libraries(rmt_core PUBLIC ws2_32 mswsock crypt32 bcrypt mbedtls)
 
 # --- 测试 ---
 enable_testing()
@@ -134,6 +138,17 @@ add_test(NAME frp_types_test COMMAND frp_types_test)
 add_executable(json_writer_test tests/unit/json_writer_test.cpp)
 target_link_libraries(json_writer_test PRIVATE rmt_core)
 add_test(NAME json_writer_test COMMAND json_writer_test)
+
+# frp_manifest_test
+add_executable(frp_manifest_test tests/unit/frp_manifest_test.cpp)
+target_link_libraries(frp_manifest_test PRIVATE rmt_core)
+add_test(NAME frp_manifest_test COMMAND frp_manifest_test)
+
+# frp_binary_verifier_test
+add_executable(frp_binary_verifier_test
+    tests/unit/frp_binary_verifier_test.cpp)
+target_link_libraries(frp_binary_verifier_test PRIVATE rmt_core)
+add_test(NAME frp_binary_verifier_test COMMAND frp_binary_verifier_test)
 
 # atomic_write_test
 add_executable(atomic_write_test tests/unit/atomic_write_test.cpp)

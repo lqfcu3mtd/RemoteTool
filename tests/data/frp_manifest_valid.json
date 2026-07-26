@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "frp_version": "0.69.1",
+  "upstream_commit": "8dd26c6961f2f4ca657dcd7fbfb3a4e8c3d48fbb",
+  "target": "windows-amd64",
+  "bundle_sha256": "a89f56dc9da0ab6b4450fb6564367fd24bf413a0ee69d49985be481344840586",
+  "files": [
+    {
+      "kind": "frpc",
+      "resource_id": 50110,
+      "file_name": "frpc.exe",
+      "size": 16403456,
+      "sha256": "2893368814d24746aa725bf303a31d5cd324c5e8c5417c0b218eb9b53ae58c94"
+    },
+    {
+      "kind": "frps",
+      "resource_id": 50111,
+      "file_name": "frps.exe",
+      "size": 20413952,
+      "sha256": "353248fcb683da9fa68cfc13c90536ed2715b7e0a4fc8fa3190bfdf3ab08872f"
+    }
+  ]
+}
