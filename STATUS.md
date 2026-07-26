@@ -54,6 +54,9 @@
 - Auto：Direct 优先，仅网络可达性错误回退；安全/身份/协议错误禁止静默回退，已有连接不迁移
 - 确定永久控制通道、FRP Store API、端到端安全网关、目标策略、日志审计和五阶段实施边界
 - 第一版明确为 TCP-only；UDP/SUDP、HTTP/HTTPS vhost、SSH Gateway 延后为独立扩展项目。内部仅预留类型化能力边界，配置和 GUI 不暴露未实现开关
+- RemoteM、RemoteS、RemoteE 首版统一为 Windows Win32 GUI，三端均可最小化且不影响子进程或活动连接；RemoteS 复用现有 RemoteTool 风格提供简易配置界面
+- 三端分别以单个 EXE 交付，内嵌受控 FRP 二进制和默认配置；运行时释放到 `%LOCALAPPDATA%/<Product>` 并执行版本/架构/SHA-256 校验，产品设置和派生状态不出现在发布目录
+- 三端界面提供详细日志落盘开关；RemoteM/RemoteE 默认仅界面日志，RemoteS 始终保留最小安全审计
 - 正式设计：`docs/superpowers/specs/2026-07-26-frp-three-tier-architecture-design.md`
 
 ### 2026-07-26 Web短连接释放与单Agent上限
@@ -107,7 +110,7 @@
 
 ## 下一步（按优先级）
 
-1. 编写并审核“FRP Runtime 基础”详细实施计划：子模块、构建、二进制校验、进程管理、配置生成和 Store API
+1. 编写并审核“FRP Runtime 基础”详细实施计划：子模块、构建、单 EXE 内嵌/释放、二进制校验、进程管理、产品私有状态、日志路由、配置生成和 Store API
 2. 控制与安全平面：永久控制通道、配对、长期身份、端到端安全、策略和审计
 3. Direct 数据面：RemoteM frps、RemoteE TCP proxy、安全网关和内网验收
 4. RemoteS 与 Relay 数据面：单公网端口、server plugin、STCP proxy/visitor

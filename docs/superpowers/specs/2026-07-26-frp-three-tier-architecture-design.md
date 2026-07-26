@@ -24,6 +24,8 @@ RemoteS 对公网只开放 **一个可配置 TCP 端口**。端口没有固定�
 
 第一版数据面严格限定为 **TCP-only**。SSH、SCP、普通 HTTP/HTTPS 和其他基于 TCP 的服务都按不透明 TCP 字节流映射；UDP、FRP HTTP/HTTPS vhost 和 SSH Gateway 不进入本轮五个子项目。架构保留类型化扩展边界，但不提前暴露未实现的配置项、GUI 开关或运行时监听。
 
+RemoteM、RemoteS、RemoteE 首版均为 Windows 原生 Win32 GUI 程序，并分别以单个 EXE 交付。FRP 二进制和只读默认配置内嵌在产品资源中，运行时释放到产品私有的 `%LOCALAPPDATA%` 目录。三个窗口都可最小化，最小化不停止网络进程或现有连接。
+
 ## 2. 目标
 
 1. 内网场景只部署 RemoteM 和 RemoteE，即可完成连接和通信；
@@ -34,7 +36,9 @@ RemoteS 对公网只开放 **一个可配置 TCP 端口**。端口没有固定�
 6. RemoteM 和 RemoteE 网络变化后能够自动重连，新连接恢复使用；
 7. 动态映射、进程状态、错误原因和当前实际通路在 GUI 中可见；
 8. 单 RemoteE 默认最多 128 个活动连接，上限由 RemoteM 配置；不限制单个映射；
-9. 保留绿色部署方式，不要求管理员权限或安装驱动。
+9. 三端分别以单个 EXE 绿色交付，不要求管理员权限或安装驱动；
+10. RemoteS 提供与现有 RemoteTool 风格一致的简易配置 GUI；
+11. 三端最小化后继续运行，配置、运行状态和近期事件都能从界面查看。
 
 ## 3. 非目标
 
@@ -43,6 +47,7 @@ RemoteS 对公网只开放 **一个可配置 TCP 端口**。端口没有固定�
 - 第一版不使用 XTCP、KCP、QUIC、VirtualNet、HTTP/HTTPS vhost 或 SSH Gateway；vhost 与 SSH Gateway 必须在后续独立设计中重新评估公网端口、认证和明文可见性；
 - 不把 FRP Admin UI、Dashboard 或控制插件接口暴露到公网；
 - 不把 `frpc`/`frps` 直接链接为 C++ 动态库；
+- 第一版不做系统托盘、关闭到托盘或 Windows Service；关闭主窗口即确认退出；
 - 不在同一活动 TCP 连接上执行 Direct/Relay 无损迁移；
 - 不继续扩展现有 `SESSION_DATA` 为新的业务数据面。
 
@@ -142,14 +147,16 @@ RemoteM 负责：
 
 ### 5.2 RemoteS
 
-RemoteS 是无 GUI 的中继服务，负责：
+RemoteS 是带简易 Win32 配置 GUI 的中继端，负责：
 
 - 运行固定版本 `frps`；
 - 监听一个可配置公网 TCP 端口；
 - 通过本机回环上的 server plugin 校验 `Login`、`NewProxy`、`NewUserConn`；
 - 执行租户、RemoteM、RemoteE、代理名称和映射权限约束；
 - 记录不含业务数据和密钥的审计元数据；
-- 传递密文，不保存现场 SSH/Web 账号密码。
+- 传递密文，不保存现场 SSH/Web 账号密码；
+- 在 GUI 中提供监听地址/端口、启动/停止、证书状态、FRP 版本、连接数量和近期事件；
+- 最小化后继续中继，不改变监听和连接状态。
 
 RemoteS 不负责：
 
@@ -177,8 +184,11 @@ RemoteE 负责：
 
 - `FrpProcessSupervisor`：子进程生命周期、隐藏窗口、崩溃拉起、退出码和 Job Object；
 - `FrpBinaryVerifier`：版本、文件哈希、架构和最低版本校验；
+- `EmbeddedRuntimeManager`：读取内嵌清单、原子释放 FRP 二进制、校验哈希、处理并发启动和旧版本清理；
 - `FrpConfigGenerator`：生成严格 TOML，禁止 GUI 拼接任意 FRP 配置；
 - `FrpAdminClient`：访问回环 Admin/Store API，设置超时和 Basic Auth；
+- `ProductStateStore`：管理内嵌默认值、产品私有设置目录、旧配置迁移和 DPAPI 密钥；
+- `UiLogRouter`：把产品事件和 FRP stdout/stderr 路由到界面环形缓冲及可选文件输出；
 - `ControlChannel`：配对、映射命令、状态和审计事件；
 - `RouteController`：Direct/Relay/Auto 状态机和错误分类；
 - `SecureMappingGateway`：每个业务连接的端到端认证加密、连接计数和半关闭；
@@ -353,7 +363,7 @@ RemoteS 只启用 TCP transport：
 - 禁止跟随 `dev`、`main` 或浮动 tag；
 - 记录 Apache-2.0 许可证、NOTICE、源码获取方式和本地修改；
 - FRP 升级必须经过配置兼容、Direct/Relay、性能和安全回归；
-- M/E 正式支持平台仍为 Windows 10/11 x64，与现有产品规范一致；
+- M/S/E 首版正式支持平台为 Windows 10/11 x64；RemoteS 也可运行在带桌面体验的 Windows Server x64；
 - FRP v0.69.1 使用 Go 1.25 工具链，构建环境必须锁定该版本。
 
 ### 9.2 进程隔离
@@ -361,42 +371,46 @@ RemoteS 只启用 TCP transport：
 - RemoteM 在 Direct/Auto 需要时启动 `frps`；
 - RemoteM 在 Relay/Auto 需要时启动 `frpc` visitor；
 - RemoteE 启动一个与当前实际通路匹配的 `frpc`；
-- RemoteS 启动 `frps` 和本机控制插件；
+- RemoteS 启动 `frps`；本机 server plugin HTTP 端点由 RemoteS 父进程提供；
 - Windows 子进程使用隐藏窗口和 Job Object，父进程退出时一并终止；
-- 每个运行实例使用独立工作目录、配置、Store、日志和 Admin 端口；
+- 每个运行实例使用 `%LOCALAPPDATA%` 下独立的工作目录、配置、Store、日志和 Admin 端口；
 - 启动前校验文件哈希和版本，拒绝未知二进制；
 - 连续崩溃采用退避和熔断，GUI 显示稳定错误原因；
 - 不允许用户通过 GUI 注入任意命令行参数或 TOML 片段。
 
-### 9.3 发布目录
+### 9.3 单文件发布与运行目录
 
-建议最终结构：
+三端分别交付一个文件：
 
 ```text
-RemoteM/
-  RemoteM.exe
-  runtime/frpc.exe
-  runtime/frps.exe
-  config/
-  runtime-state/
-  logs/
+RemoteM.exe    # 内嵌 frpc.exe + frps.exe
+RemoteS.exe    # 内嵌 frps.exe
+RemoteE.exe    # 内嵌 frpc.exe
+```
 
-RemoteE/
-  RemoteE.exe
-  runtime/frpc.exe
-  config/
-  runtime-state/
-  logs/
+每个 EXE 内嵌 FRP 版本、上游 commit、目标架构和 SHA-256 清单，以及不含设备身份和密钥的只读默认配置。不得使用 UPX、内存执行或 Go/C++ 动态库桥接。
 
-RemoteS/
-  RemoteS
-  runtime/frps
-  config/
+运行时目录固定为：
+
+```text
+%LOCALAPPDATA%/RemoteM/
+%LOCALAPPDATA%/RemoteS/
+%LOCALAPPDATA%/RemoteE/
+  runtime/<frp-version>_<sha256>/
+  state/
   runtime-state/
   logs/
 ```
 
-`runtime-state/` 全部可再生，不作为用户配置备份源。
+规则：
+
+- FRP 二进制只释放到对应产品的 `runtime/<version>_<hash>/`，不释放到当前目录或 `%TEMP%`；
+- 使用临时文件写入、关闭后校验 SHA-256，再原子改名到最终文件；
+- 启动前每次校验版本、架构和哈希，使用绝对路径创建子进程；
+- 并发启动由产品级互斥锁串行化，禁止两个进程同时覆盖运行时文件；
+- 新版本使用新目录；确认旧目录没有活动子进程后再清理，不得删除正在运行的版本；
+- `runtime-state/` 全部可再生，不作为用户配置备份源；
+- `state/` 保存用户设置和产品身份，移动 EXE 不携带原机器身份，这是预期安全行为。
 
 ## 10. 配置模型
 
@@ -421,13 +435,18 @@ RemoteS/
 
 规则：
 
+- 发布目录不附带 JSON、TOML、证书或日志文件；只读默认值编译进产品资源；
+- 用户修改后的产品设置保存在 `%LOCALAPPDATA%/<Product>/state/`，继续使用严格 JSON、schema version 和原子写入；
+- 配对身份、认证 token、Admin 密码和私钥由 DPAPI 保护，不以明文写入设置文件；
+- FRP TOML、Store 和 Admin 凭证是 `runtime-state/` 中的派生状态，不允许用户直接编辑；
 - `mode` 只允许 `direct`、`relay`、`auto`；
 - 所有端口范围为 1～65535；
 - RemoteS 端口不固定为 443；
 - Auto 必须同时具备 Direct 和 Relay 配置；
 - GUI 同时显示“配置模式”和“当前实际通路”；
 - FRP TOML 由生成器根据受控模型产生，不接受用户粘贴任意配置；
-- 旧配置由一次性迁移器转换，并保留可恢复备份。
+- 旧版同目录 JSON 只在首次迁移时读取，验证成功后写入新的 `state/`，并保留可恢复备份；
+- RemoteS GUI 只编辑受控字段，不提供原始 TOML 编辑器。
 
 ## 11. 错误处理与可观测性
 
@@ -456,13 +475,16 @@ RemoteS/
 
 ### 11.2 日志
 
-RemoteM、RemoteE、RemoteS 均必须落盘并轮转：
+RemoteM、RemoteE、RemoteS 的近期事件始终进入 GUI 中的有界内存环形缓冲。FRP 配置为输出到 stdout/stderr，由父程序捕获，不让 FRP 自行决定日志路径。
 
-- 产品日志和 FRP 原始日志分文件；
+- RemoteM/RemoteE 的“保存详细日志到文件”默认关闭；RemoteS 的最小安全审计始终开启；
+- 三端 GUI 都提供“保存详细日志到文件”开关、输出目录选择和“打开日志目录”；
+- 开启详细日志后，产品日志和 FRP 原始日志分文件并轮转；
 - 每条记录带组件、设备 ID、映射 ID、request ID、通路和错误码；
 - 不记录配对码、长期密钥、Admin 密码、完整认证 token 或 Session 数据；
 - 子进程 stdout/stderr 由父进程捕获并标注来源；
-- 日志目录不可写时 GUI/服务状态明确告警。
+- RemoteM/RemoteE 日志目录不可写时继续保留界面日志并明确告警；
+- RemoteS 最小审计目录不可写时拒绝启动公网监听，避免无审计运行；详细日志目录失败只降级到最小审计。
 
 ## 12. 并发与生命周期
 
@@ -473,7 +495,10 @@ RemoteM、RemoteE、RemoteS 均必须落盘并轮转：
 - Auto 切路要求活动连接为 0，除非用户选择强制关闭；
 - FRP proxy 状态不是唯一连接计数来源；产品网关维护权威活动连接计数；
 - RemoteE 离线时保留 RemoteM 映射配置，但运行状态为 Offline/Error；
-- 子进程重启后由权威配置重新对账 Store，删除孤儿代理并补齐缺失代理。
+- 子进程重启后由权威配置重新对账 Store，删除孤儿代理并补齐缺失代理；
+- 三端最小化到任务栏时保持所有子进程、监听、控制通道和活动连接不变；
+- 用户关闭窗口且组件仍在运行时必须确认；确认退出后停止受控子进程并关闭连接，取消则保持运行；
+- 第一版不做关闭到托盘或父进程退出后继续后台运行。
 
 ## 13. 迁移策略
 
@@ -501,6 +526,10 @@ RemoteM、RemoteE、RemoteS 均必须落盘并轮转：
 ### 14.1 单元测试
 
 - FRP TOML 生成 golden test；
+- 内嵌清单、原子释放、哈希篡改拒绝、并发释放、版本升级和旧目录安全清理；
+- 产品设置从内嵌默认值启动、写入私有 `state/`、DPAPI 密钥不明文和旧配置迁移；
+- 日志开关、输出目录失败降级、RemoteS 最小审计失败时拒绝监听；
+- 三端最小化不停止进程或连接，活动状态关闭窗口必须确认；
 - TCP-only 能力表、旧配置默认迁移和非 TCP 显式拒绝；
 - RemoteS 生成配置不包含 UDP、vhost、KCP、QUIC、VirtualNet 或 SSH Gateway 监听项；
 - 非法配置和命令注入拒绝；
@@ -547,19 +576,23 @@ Auto：
 - 断网恢复 100 次；
 - 30 分钟压力和 8 小时 soak；
 - Windows 10/11 x64 实机；
-- RemoteS 目标服务器系统实机。
+- 带桌面体验的 Windows Server x64 实机。
 
 ### 14.3 发布阻断条件
 
 以下任一项失败不得发布：
 
 - Direct 依赖 RemoteS；
+- 任一出厂发布包包含对应产品 EXE 之外的 FRP、配置、证书或日志边车文件；运行后在 `%LOCALAPPDATA%` 生成的内部状态以及用户主动选择的日志输出不属于发布包；
+- FRP 被释放到当前目录或 `%TEMP%`，或哈希/架构不匹配仍被执行；
 - RemoteS 需要第二个公网端口；
 - 第一版配置或 GUI 接受非 TCP 映射，或运行时生成额外监听；
 - RemoteS 能读取 HTTP 测试凭证明文；
 - 安全错误触发 Auto 静默回退；
 - Admin/Store/Dashboard 对非回环地址监听；
 - 映射失败却显示 Running；
+- 最小化导致子进程重启、监听停止或活动连接中断；
+- RemoteS 在最小审计不可用时仍启动公网监听；
 - 日志泄漏密钥或业务数据；
 - 128 并发、100 MiB 或 SSH/SCP/Web 回归失败。
 
@@ -567,10 +600,10 @@ Auto：
 
 本架构拆分为五个独立子项目，按顺序设计、计划和实现：
 
-1. **FRP Runtime 基础**：子模块、构建、二进制校验、进程管理、配置生成和 Store API；
+1. **FRP Runtime 基础**：子模块、构建、内嵌资源与单文件发布、二进制释放/校验、进程管理、产品私有状态、配置生成、日志路由和 Store API；
 2. **控制与安全平面**：永久控制通道、配对、长期身份、端到端安全、策略和审计；
 3. **Direct 数据面**：RemoteM frps、RemoteE TCP proxy、安全网关和内网验收；
-4. **RemoteS 与 Relay 数据面**：单端口 frps、server plugin、STCP proxy/visitor；
+4. **RemoteS 与 Relay 数据面**：RemoteS Win32 GUI、单端口 frps、server plugin、STCP proxy/visitor；
 5. **Auto 路由与完整回归**：错误分类、路由状态机、故障恢复、性能和 soak。
 
 第一份详细实施计划从子项目 1 开始；每个后续子项目在前一项目验收后单独制定计划。Direct/Relay 的临时联调可以使用隔离测试凭证，但任何可交付构建都必须先完成子项目 2，不得发布明文或共享固定密钥模式。
