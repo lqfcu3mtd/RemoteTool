@@ -61,6 +61,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/Dependencies.cmake)
 add_library(rmt_core STATIC
     src/protocol/frame.cpp
     src/common/log.cpp
+    src/common/base64.cpp
     src/config/strict_json.cpp
     src/config/json_writer.cpp
     src/config/atomic_write.cpp
@@ -70,6 +71,8 @@ add_library(rmt_core STATIC
     src/frp/frp_manifest.cpp
     src/frp/frp_binary_verifier.cpp
     src/frp/runtime_layout.cpp
+    src/frp/runtime_secret_material.cpp
+    src/frp/product_state_store.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/protocol/messages.cpp
@@ -84,6 +87,9 @@ add_library(rmt_core STATIC
     src/platform/windows_sha256.cpp
     src/platform/pe_image_inspector.cpp
     src/platform/windows_local_app_data.cpp
+    src/platform/windows_secure_random.cpp
+    src/platform/windows_runtime_secret_file.cpp
+    src/platform/windows_atomic_file_writer.cpp
     src/platform/dpapi_secret_store.cpp
     src/security/tls_mbedtls.cpp
 )
@@ -157,6 +163,23 @@ add_test(NAME frp_binary_verifier_test COMMAND frp_binary_verifier_test)
 add_executable(runtime_layout_test tests/unit/runtime_layout_test.cpp)
 target_link_libraries(runtime_layout_test PRIVATE rmt_core)
 add_test(NAME runtime_layout_test COMMAND runtime_layout_test)
+
+# base64_test
+add_executable(base64_test tests/unit/base64_test.cpp)
+target_link_libraries(base64_test PRIVATE rmt_core)
+add_test(NAME base64_test COMMAND base64_test)
+
+# runtime_secret_material_test
+add_executable(runtime_secret_material_test
+    tests/unit/runtime_secret_material_test.cpp)
+target_link_libraries(runtime_secret_material_test PRIVATE rmt_core)
+add_test(NAME runtime_secret_material_test COMMAND runtime_secret_material_test)
+
+# product_state_store_test
+add_executable(product_state_store_test
+    tests/unit/product_state_store_test.cpp)
+target_link_libraries(product_state_store_test PRIVATE rmt_core)
+add_test(NAME product_state_store_test COMMAND product_state_store_test)
 
 # atomic_write_test
 add_executable(atomic_write_test tests/unit/atomic_write_test.cpp)

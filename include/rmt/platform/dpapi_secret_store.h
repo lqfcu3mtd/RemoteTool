@@ -3,8 +3,9 @@
 // CODING_STANDARDS.md section 4: #ifdef _WIN32 only in platform/ layer.
 //
 // Wraps CryptProtectData / CryptUnprotectData with
-// CRYPTPROTECT_UI_FORBIDDEN | CRYPTPROTECT_LOCAL_MACHINE (current-user scope
-// per CONFIG_SPEC.md section 4). The DPAPI blob is stored verbatim inside
+// CRYPTPROTECT_UI_FORBIDDEN. Omitting CRYPTPROTECT_LOCAL_MACHINE deliberately
+// keeps protection scoped to the current Windows user, per CONFIG_SPEC.md
+// section 4. The DPAPI blob is stored verbatim inside
 // ProtectedSecret::blob; callers serialise it to Base64 for device_key_dpapi.
 #ifdef _WIN32
 
