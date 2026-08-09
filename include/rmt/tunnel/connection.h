@@ -12,15 +12,13 @@
 // on_closed) are NOT invoked from the destructor.
 
 #include <cstdint>
-#include <deque>
 #include <functional>
+#include <memory>
 #include <string>
-#include <vector>
 
 #include <asio.hpp>
 
 #include "rmt/common/error_code.h"
-#include "rmt/common/log.h"
 #include "rmt/protocol/frame.h"
 #include "rmt/security/tls_context.h"
 
@@ -78,34 +76,8 @@ public:
     void set_tls(std::unique_ptr<rmt::security::TlsPskContext> tls);
 
 private:
-    void do_read();
-    void do_write();
-    void handle_error(rmt::ErrorCode err);
-    void close_socket();
-
-    asio::io_context& io_;
-    asio::ip::tcp::socket socket_;
-    rmt::protocol::FrameDecoder decoder_;
-
-    TunnelState state_ = TunnelState::Disconnected;
-    std::string remote_address_;
-
-    std::function<void(const rmt::protocol::Frame&)> on_frame_;
-    std::function<void(rmt::ErrorCode)> on_closed_;
-
-    struct WriteEntry {
-        std::vector<std::uint8_t> data;
-        std::function<void(rmt::ErrorCode)> callback;
-    };
-    std::deque<WriteEntry> control_queue_;
-    std::deque<WriteEntry> data_queue_;
-    bool writing_ = false;
-
-    std::vector<std::uint8_t> read_buf_;
-
-    std::unique_ptr<rmt::security::TlsPskContext> tls_;  // Phase 5
-
-    rmt::common::Logger logger_;
+    struct Impl;
+    std::shared_ptr<Impl> impl_;
 };
 
 }  // namespace rmt::tunnel

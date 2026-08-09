@@ -1,272 +1,333 @@
 #include "rmt/tunnel/connection.h"
 
+#include <deque>
+#include <utility>
+#include <vector>
+
+#include "rmt/common/log.h"
+
 namespace rmt::tunnel {
 
-TunnelConnection::TunnelConnection(asio::io_context& io)
-    : io_(io), socket_(io) {
-    read_buf_.resize(8192);
-    logger_.set_level(rmt::common::LogLevel::Info);
-}
+struct TunnelConnection::Impl : public std::enable_shared_from_this<Impl> {
+    struct WriteEntry {
+        std::vector<std::uint8_t> data;
+        std::function<void(rmt::ErrorCode)> callback;
+    };
 
-TunnelConnection::TunnelConnection(asio::io_context& io, asio::ip::tcp::socket&& socket)
-    : io_(io), socket_(std::move(socket)) {
-    read_buf_.resize(8192);
-    logger_.set_level(rmt::common::LogLevel::Info);
-
-    asio::error_code ec;
-    auto endpoint = socket_.remote_endpoint(ec);
-    if (!ec) {
-        remote_address_ = endpoint.address().to_string() + ":"
-                        + std::to_string(endpoint.port());
-        state_ = TunnelState::Connected;
-        logger_.info("TunnelConnection accepted from " + remote_address_);
-    } else {
-        // Socket is not connected — leave state as Disconnected.
-        // begin_receive() should not be called in this case.
-        logger_.error("TunnelConnection accept: invalid socket ("
-                      + ec.message() + ")");
+    explicit Impl(asio::io_context& io)
+        : socket(io), read_buf(8192) {
+        logger.set_level(rmt::common::LogLevel::Info);
     }
-}
 
-TunnelConnection::~TunnelConnection() {
-    // Synchronous close: does not require an active io_context event loop.
-    // Suitable when io_context may already be stopped at destruction time.
-    // Callbacks (on_frame / on_closed) are NOT invoked from here.
-    if (state_ != TunnelState::Closed && state_ != TunnelState::Disconnected) {
+    Impl(asio::io_context&, asio::ip::tcp::socket&& accepted_socket)
+        : socket(std::move(accepted_socket)), read_buf(8192) {
+        logger.set_level(rmt::common::LogLevel::Info);
+
+        asio::error_code ec;
+        auto endpoint = socket.remote_endpoint(ec);
+        if (!ec) {
+            remote_address = endpoint.address().to_string() + ":"
+                           + std::to_string(endpoint.port());
+            state = TunnelState::Connected;
+            logger.info("TunnelConnection accepted from " + remote_address);
+        } else {
+            logger.error("TunnelConnection accept: invalid socket ("
+                         + ec.message() + ")");
+        }
+    }
+
+    ~Impl() {
         close_socket();
     }
+
+    void connect(const std::string& host, std::uint16_t port,
+                 std::function<void(rmt::ErrorCode)> on_connected) {
+        if (state != TunnelState::Disconnected) {
+            logger.warn("TunnelConnection::connect called in wrong state");
+            if (on_connected) on_connected(rmt::ErrorCode::InternalError);
+            return;
+        }
+
+        state = TunnelState::Connecting;
+        remote_address = host + ":" + std::to_string(port);
+
+        asio::error_code ec;
+        auto address = asio::ip::make_address(host, ec);
+        if (ec) {
+            logger.error("TunnelConnection connect: invalid address " + host);
+            handle_error(rmt::ErrorCode::InternalError);
+            if (on_connected) on_connected(rmt::ErrorCode::InternalError);
+            return;
+        }
+
+        auto self = shared_from_this();
+        socket.async_connect(asio::ip::tcp::endpoint(address, port),
+            [self, callback = std::move(on_connected)](const asio::error_code& result) mutable {
+                if (self->abandoned) return;
+                if (result) {
+                    self->logger.error("TunnelConnection connect failed: " + result.message());
+                    self->handle_error(rmt::ErrorCode::InternalError);
+                    if (callback) callback(rmt::ErrorCode::InternalError);
+                    return;
+                }
+                if (self->tls) {
+                    if (!self->tls->handshake(self->socket.native_handle())) {
+                        self->logger.error("TLS handshake failed: " + self->tls->last_error());
+                        self->handle_error(rmt::ErrorCode::InternalError);
+                        if (callback) callback(rmt::ErrorCode::InternalError);
+                        return;
+                    }
+                    self->logger.info("TLS handshake ok for " + self->remote_address);
+                }
+                self->state = TunnelState::Connected;
+                self->logger.info("TunnelConnection connected to " + self->remote_address);
+                if (callback) callback(rmt::ErrorCode::Ok);
+                if (!self->abandoned && self->state == TunnelState::Connected) {
+                    self->do_read();
+                }
+            });
+    }
+
+    void close() {
+        if (state == TunnelState::Closed || state == TunnelState::Disconnected) return;
+        logger.info("TunnelConnection closing " + remote_address);
+        handle_error(rmt::ErrorCode::Normal);
+    }
+
+    void shutdown() {
+        if (abandoned) return;
+        abandoned = true;
+        state = TunnelState::Closed;
+        on_frame = nullptr;
+        on_closed = nullptr;
+
+        if (active_write) {
+            active_write->callback = nullptr;
+            active_write.reset();
+        }
+        control_queue.clear();
+        data_queue.clear();
+        writing = false;
+        close_socket();
+    }
+
+    void send_frame(const rmt::protocol::Frame& frame,
+                    std::function<void(rmt::ErrorCode)> on_sent) {
+        if (state != TunnelState::Connected) {
+            logger.warn("TunnelConnection send_frame on non-connected socket");
+            if (on_sent) on_sent(rmt::ErrorCode::InternalError);
+            return;
+        }
+
+        auto entry = std::make_shared<WriteEntry>();
+        entry->data = rmt::protocol::encode_frame(frame);
+        entry->callback = std::move(on_sent);
+
+        const bool is_connection_control =
+            frame.header.type == rmt::protocol::MsgHello
+            || frame.header.type == rmt::protocol::MsgHelloAck
+            || frame.header.type == rmt::protocol::MsgHeartbeat
+            || frame.header.type == rmt::protocol::MsgHeartbeatAck
+            || frame.header.type == rmt::protocol::MsgPairProvision
+            || frame.header.type == rmt::protocol::MsgPairProvisionAck
+            || frame.header.type == rmt::protocol::MsgProtocolError;
+        auto& queue = is_connection_control ? control_queue : data_queue;
+        queue.push_back(std::move(entry));
+
+        if (!writing) do_write();
+    }
+
+    void begin_receive() {
+        if (state != TunnelState::Connected) {
+            logger.warn("TunnelConnection::begin_receive called in wrong state");
+            return;
+        }
+        if (!reading) do_read();
+    }
+
+    void do_read() {
+        if (abandoned || state != TunnelState::Connected || reading) return;
+        reading = true;
+        auto self = shared_from_this();
+        socket.async_read_some(asio::buffer(read_buf),
+            [self](const asio::error_code& ec, std::size_t length) {
+                self->reading = false;
+                if (self->abandoned) return;
+                if (ec) {
+                    if (ec != asio::error::operation_aborted) {
+                        self->logger.error("TunnelConnection read error: " + ec.message());
+                        self->handle_error(ec == asio::error::eof
+                            ? rmt::ErrorCode::LocalPeerClosed
+                            : rmt::ErrorCode::InternalError);
+                    }
+                    return;
+                }
+
+                auto result = self->decoder.consume(self->read_buf.data(), length);
+                if (result.status == rmt::protocol::DecodeStatus::Disconnect
+                    || result.status == rmt::protocol::DecodeStatus::ProtocolError) {
+                    self->logger.error("TunnelConnection frame decode error");
+                    self->handle_error(result.error);
+                    return;
+                }
+
+                for (auto& frame : result.frames) {
+                    if (!self->on_frame || self->state != TunnelState::Connected) break;
+                    auto callback = self->on_frame;
+                    callback(frame);
+                }
+
+                if (!self->abandoned && self->state == TunnelState::Connected) {
+                    self->do_read();
+                }
+            });
+    }
+
+    void do_write() {
+        if (abandoned || state != TunnelState::Connected || writing) return;
+
+        auto& queue = !control_queue.empty() ? control_queue : data_queue;
+        if (queue.empty()) return;
+
+        auto entry = std::move(queue.front());
+        queue.pop_front();
+        active_write = entry;
+        writing = true;
+
+        auto self = shared_from_this();
+        asio::async_write(socket, asio::buffer(entry->data),
+            [self, entry](const asio::error_code& ec, std::size_t) {
+                if (self->active_write == entry) self->active_write.reset();
+                self->writing = false;
+                if (self->abandoned) return;
+
+                auto callback = std::move(entry->callback);
+                if (ec) {
+                    if (ec != asio::error::operation_aborted) {
+                        self->logger.error("TunnelConnection write error: " + ec.message());
+                    }
+                    if (callback) callback(rmt::ErrorCode::InternalError);
+                    self->handle_error(rmt::ErrorCode::InternalError);
+                    return;
+                }
+
+                if (callback) callback(rmt::ErrorCode::Ok);
+                if (!self->abandoned && self->state == TunnelState::Connected) {
+                    self->do_write();
+                }
+            });
+    }
+
+    void handle_error(rmt::ErrorCode error) {
+        if (state == TunnelState::Closed || state == TunnelState::Disconnected) return;
+
+        const auto previous_state = state;
+        state = TunnelState::Closed;
+        decoder.reset();
+        close_socket();
+
+        if (active_write) {
+            auto callback = std::move(active_write->callback);
+            active_write.reset();
+            if (callback) callback(error);
+        }
+        auto drain = [error](std::deque<std::shared_ptr<WriteEntry>>& queue) {
+            while (!queue.empty()) {
+                auto entry = std::move(queue.front());
+                queue.pop_front();
+                auto callback = std::move(entry->callback);
+                if (callback) callback(error);
+            }
+        };
+        drain(control_queue);
+        drain(data_queue);
+        writing = false;
+
+        if (previous_state != TunnelState::Closed
+            && previous_state != TunnelState::Disconnected && on_closed) {
+            auto callback = std::move(on_closed);
+            on_closed = nullptr;
+            callback(error);
+        }
+    }
+
+    void close_socket() {
+        asio::error_code ignored;
+        socket.cancel(ignored);
+        socket.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
+        socket.close(ignored);
+    }
+
+    asio::ip::tcp::socket socket;
+    rmt::protocol::FrameDecoder decoder;
+    TunnelState state = TunnelState::Disconnected;
+    std::string remote_address;
+    std::function<void(const rmt::protocol::Frame&)> on_frame;
+    std::function<void(rmt::ErrorCode)> on_closed;
+    std::deque<std::shared_ptr<WriteEntry>> control_queue;
+    std::deque<std::shared_ptr<WriteEntry>> data_queue;
+    std::shared_ptr<WriteEntry> active_write;
+    bool writing = false;
+    bool reading = false;
+    bool abandoned = false;
+    std::vector<std::uint8_t> read_buf;
+    std::unique_ptr<rmt::security::TlsPskContext> tls;
+    rmt::common::Logger logger;
+};
+
+TunnelConnection::TunnelConnection(asio::io_context& io)
+    : impl_(std::make_shared<Impl>(io)) {}
+
+TunnelConnection::TunnelConnection(asio::io_context& io,
+                                   asio::ip::tcp::socket&& socket)
+    : impl_(std::make_shared<Impl>(io, std::move(socket))) {}
+
+TunnelConnection::~TunnelConnection() {
+    auto impl = std::move(impl_);
+    if (impl) impl->shutdown();
 }
 
 void TunnelConnection::connect(const std::string& host, std::uint16_t port,
                                std::function<void(rmt::ErrorCode)> on_connected) {
-    if (state_ != TunnelState::Disconnected) {
-        logger_.warn("TunnelConnection::connect called in wrong state");
-        if (on_connected) on_connected(rmt::ErrorCode::InternalError);
-        return;
-    }
-
-    state_ = TunnelState::Connecting;
-    remote_address_ = host + ":" + std::to_string(port);
-
-    asio::error_code ec;
-    auto addr = asio::ip::make_address(host, ec);
-    if (ec) {
-        logger_.error("TunnelConnection connect: invalid address " + host);
-        handle_error(rmt::ErrorCode::InternalError);
-        if (on_connected) on_connected(rmt::ErrorCode::InternalError);
-        return;
-    }
-
-    asio::ip::tcp::endpoint endpoint(addr, port);
-    socket_.async_connect(endpoint,
-        [this, cb = std::move(on_connected)](const asio::error_code& ec) {
-            if (ec) {
-                logger_.error("TunnelConnection connect failed: " + ec.message());
-                handle_error(rmt::ErrorCode::InternalError);
-                if (cb) cb(rmt::ErrorCode::InternalError);
-                return;
-            }
-            // Phase 5: optional TLS handshake.
-            if (tls_) {
-                if (!tls_->handshake(socket_.native_handle())) {
-                    logger_.error("TLS handshake failed: " + tls_->last_error());
-                    handle_error(rmt::ErrorCode::InternalError);
-                    if (cb) cb(rmt::ErrorCode::InternalError);
-                    return;
-                }
-                logger_.info("TLS handshake ok for " + remote_address_);
-            }
-            state_ = TunnelState::Connected;
-            logger_.info("TunnelConnection connected to " + remote_address_);
-            if (cb) cb(rmt::ErrorCode::Ok);
-            do_read();
-        });
+    auto impl = impl_;
+    impl->connect(host, port, std::move(on_connected));
 }
 
 void TunnelConnection::close() {
-    if (state_ == TunnelState::Closed || state_ == TunnelState::Disconnected) {
-        return;
-    }
-    logger_.info("TunnelConnection closing " + remote_address_);
-    handle_error(rmt::ErrorCode::Normal);
-}
-
-void TunnelConnection::set_tls(std::unique_ptr<rmt::security::TlsPskContext> tls) {
-    tls_ = std::move(tls);
+    auto impl = impl_;
+    impl->close();
 }
 
 void TunnelConnection::send_frame(const rmt::protocol::Frame& frame,
                                   std::function<void(rmt::ErrorCode)> on_sent) {
-    if (state_ != TunnelState::Connected) {
-        logger_.warn("TunnelConnection send_frame on non-connected socket");
-        if (on_sent) on_sent(rmt::ErrorCode::InternalError);
-        return;
-    }
-
-    auto encoded = rmt::protocol::encode_frame(frame);
-
-    // Priority is ONLY safe for connection-level frames (HELLO/HEARTBEAT/
-    // pairing/protocol-error): they carry no ordering relationship with
-    // session traffic. Session-scoped frames (OPEN_SESSION, SESSION_OPENED,
-    // SESSION_DATA, HALF_CLOSE, CLOSE_SESSION, ...) MUST stay FIFO with the
-    // session's data — a prioritized HALF_CLOSE would overtake queued
-    // SESSION_DATA of the same session and the receiver would tear the
-    // session down before the data arrives.
-    bool is_conn_control =
-        (frame.header.type == rmt::protocol::MsgHello
-         || frame.header.type == rmt::protocol::MsgHelloAck
-         || frame.header.type == rmt::protocol::MsgHeartbeat
-         || frame.header.type == rmt::protocol::MsgHeartbeatAck
-         || frame.header.type == rmt::protocol::MsgPairProvision
-         || frame.header.type == rmt::protocol::MsgPairProvisionAck
-         || frame.header.type == rmt::protocol::MsgProtocolError);
-    auto& q = is_conn_control ? control_queue_ : data_queue_;
-    q.push_back({std::move(encoded), std::move(on_sent)});
-
-    if (!writing_) {
-        do_write();
-    }
+    auto impl = impl_;
+    impl->send_frame(frame, std::move(on_sent));
 }
 
 void TunnelConnection::set_on_frame(
     std::function<void(const rmt::protocol::Frame&)> callback) {
-    on_frame_ = std::move(callback);
+    impl_->on_frame = std::move(callback);
 }
 
 void TunnelConnection::set_on_closed(std::function<void(rmt::ErrorCode)> callback) {
-    on_closed_ = std::move(callback);
-}
-
-TunnelState TunnelConnection::state() const noexcept {
-    return state_;
+    impl_->on_closed = std::move(callback);
 }
 
 void TunnelConnection::begin_receive() {
-    if (state_ != TunnelState::Connected) {
-        logger_.warn("TunnelConnection::begin_receive called in wrong state");
-        return;
-    }
-    do_read();
+    auto impl = impl_;
+    impl->begin_receive();
+}
+
+TunnelState TunnelConnection::state() const noexcept {
+    return impl_->state;
 }
 
 const std::string& TunnelConnection::remote_address() const {
-    return remote_address_;
+    return impl_->remote_address;
 }
 
-// ---- private ----------------------------------------------------------
-
-void TunnelConnection::do_read() {
-    socket_.async_read_some(asio::buffer(read_buf_),
-        [this](const asio::error_code& ec, std::size_t len) {
-            if (ec) {
-                if (ec == asio::error::operation_aborted) {
-                    return;
-                }
-                logger_.error("TunnelConnection read error: " + ec.message());
-                handle_error(ec == asio::error::eof
-                                 ? rmt::ErrorCode::LocalPeerClosed
-                                 : rmt::ErrorCode::InternalError);
-                return;
-            }
-
-            auto result = decoder_.consume(read_buf_.data(), len);
-
-            if (result.status == rmt::protocol::DecodeStatus::Disconnect ||
-                result.status == rmt::protocol::DecodeStatus::ProtocolError) {
-                logger_.error("TunnelConnection frame decode error");
-                handle_error(result.error);
-                return;
-            }
-
-            for (auto& frame : result.frames) {
-                if (on_frame_) {
-                    on_frame_(std::move(frame));
-                }
-            }
-
-            if (state_ == TunnelState::Connected) {
-                do_read();
-            }
-        });
-}
-
-void TunnelConnection::do_write() {
-    // Priority: control frames always before data frames (PROTOCOL_SPEC section 11).
-    // NOTE: capture the queue by POINTER, never by reference — a captured
-    // reference would dangle as soon as this stack frame unwinds, and the
-    // completion handler runs after that.
-    auto* q = !control_queue_.empty() ? &control_queue_ : &data_queue_;
-    if (q->empty()) {
-        writing_ = false;
-        return;
-    }
-
-    writing_ = true;
-    auto& entry = q->front();
-
-    asio::async_write(socket_, asio::buffer(entry.data),
-        [this, q](const asio::error_code& ec, std::size_t /*bytes_transferred*/) {
-            if (q->empty()) {
-                writing_ = false;
-                return;
-            }
-
-            auto entry = std::move(q->front());
-            q->pop_front();
-
-            if (ec) {
-                if (ec != asio::error::operation_aborted) {
-                    logger_.error("TunnelConnection write error: " + ec.message());
-                }
-                if (entry.callback) {
-                    entry.callback(rmt::ErrorCode::InternalError);
-                }
-                handle_error(rmt::ErrorCode::InternalError);
-                return;
-            }
-
-            if (entry.callback) {
-                entry.callback(rmt::ErrorCode::Ok);
-            }
-
-            do_write();
-        });
-}
-
-void TunnelConnection::handle_error(rmt::ErrorCode err) {
-    // Drain both write queues, notifying each pending entry with the error.
-    auto drain = [&](std::deque<WriteEntry>& q) {
-        while (!q.empty()) {
-            auto entry = std::move(q.front());
-            q.pop_front();
-            if (entry.callback) entry.callback(err);
-        }
-    };
-    drain(control_queue_);
-    drain(data_queue_);
-    writing_ = false;
-
-    // Transition to Closed and fire on_closed exactly once.
-    TunnelState prev = state_;
-    state_ = TunnelState::Closed;
-
-    if (prev != TunnelState::Closed && prev != TunnelState::Disconnected) {
-        decoder_.reset();
-        if (on_closed_) {
-            auto cb = std::move(on_closed_);
-            on_closed_ = nullptr;
-            cb(err);
-        }
-    }
-
-    close_socket();
-}
-
-void TunnelConnection::close_socket() {
-    asio::error_code ignored;
-    socket_.cancel(ignored);
-    socket_.shutdown(asio::ip::tcp::socket::shutdown_both, ignored);
-    socket_.close(ignored);
+void TunnelConnection::set_tls(std::unique_ptr<rmt::security::TlsPskContext> tls) {
+    impl_->tls = std::move(tls);
 }
 
 }  // namespace rmt::tunnel
