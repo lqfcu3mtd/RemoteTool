@@ -22,6 +22,12 @@ RemoteTool 的 FRP Runtime 基础使用以下固定上游版本：
 - Go 工具链：`third_party/frp/go.mod` 声明的 Go `1.25.0`
 - 本地补丁：无。该子模块保持在上述上游提交，不包含 RemoteTool 本地补丁。
 
+阶段 D 只使用 FRP 的 TCP wire v2、强制双向 FRP TLS、token 文件和 STCP Store。FRP TLS、
+token 与 STCP secret 只保护/路由上游连接，均不替代 RemoteM/RemoteE 的 SecureChannel 身份
+和业务保密边界。固定上游会向 RemoteS 暴露客户端真实 hostname、OS、arch、FRP version、
+STCP 路由 secret、allowUsers 与流量时序；这些是已知元数据，不得被描述成匿名中继。配置与
+运行约束见 [FRP Relay 规格](FRP_RELAY_SPEC.md)。
+
 ### 获取源码
 
 FRP 源码通过 Git 子模块保存在 `third_party/frp`。克隆主仓库后执行：

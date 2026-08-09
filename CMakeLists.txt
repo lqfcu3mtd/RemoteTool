@@ -104,12 +104,19 @@ add_library(rmt_core STATIC
     src/frp/frp_manifest.cpp
     src/frp/embedded_runtime_manager.cpp
     src/platform/windows_frp_binary_verifier.cpp
+    src/platform/windows_executable_version_probe.cpp
+    src/platform/windows_listener_audit.cpp
     src/platform/win32_resource_source.cpp
     src/platform/windows_named_mutex.cpp
     src/platform/windows_runtime_file_ops.cpp
     src/platform/windows_runtime_layout.cpp
     src/frp/runtime_secret_material.cpp
     src/frp/product_state_store.cpp
+    src/frp/frp_admin_client.cpp
+    src/frp/frp_config_generator.cpp
+    src/frp/frp_process_supervisor.cpp
+    src/frp/frp_store_models.cpp
+    src/frp/relay_secure_gateway.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/security/pairing_transcript.cpp
@@ -142,7 +149,7 @@ target_include_directories(rmt_core
 
 target_link_libraries(rmt_core PUBLIC
     ws2_32 mswsock secur32 crypt32 bcrypt ncrypt advapi32 shell32 ole32 uuid
-    mbedtls)
+    iphlpapi mbedtls)
 
 # --- 测试 ---
 enable_testing()
@@ -202,6 +209,27 @@ add_test(NAME strict_json_test COMMAND strict_json_test)
 add_executable(frp_types_test tests/unit/frp_types_test.cpp)
 target_link_libraries(frp_types_test PRIVATE rmt_core)
 add_test(NAME frp_types_test COMMAND frp_types_test)
+
+add_executable(frp_config_generator_test
+    tests/unit/frp_config_generator_test.cpp)
+target_link_libraries(frp_config_generator_test PRIVATE rmt_core)
+add_test(NAME frp_config_generator_test COMMAND frp_config_generator_test)
+
+add_executable(frp_store_models_test tests/unit/frp_store_models_test.cpp)
+target_link_libraries(frp_store_models_test PRIVATE rmt_core)
+add_test(NAME frp_store_models_test COMMAND frp_store_models_test)
+
+add_executable(frp_admin_client_test tests/unit/frp_admin_client_test.cpp)
+target_link_libraries(frp_admin_client_test PRIVATE rmt_core)
+add_test(NAME frp_admin_client_test COMMAND frp_admin_client_test)
+
+add_executable(windows_executable_version_probe_test
+    tests/unit/windows_executable_version_probe_test.cpp)
+target_link_libraries(windows_executable_version_probe_test PRIVATE rmt_core)
+add_test(NAME windows_executable_version_probe_test
+    COMMAND windows_executable_version_probe_test)
+set_tests_properties(windows_executable_version_probe_test
+    PROPERTIES TIMEOUT 20)
 
 # json_writer_test
 add_executable(json_writer_test tests/unit/json_writer_test.cpp)
@@ -326,6 +354,40 @@ add_executable(secure_channel_loopback_test
 target_link_libraries(secure_channel_loopback_test PRIVATE rmt_core)
 add_test(NAME secure_channel_loopback_test COMMAND secure_channel_loopback_test)
 set_tests_properties(secure_channel_loopback_test PROPERTIES TIMEOUT 30)
+
+# Stage D: RemoteM/RemoteE secure mapping gateways and transparent relay.
+add_executable(relay_secure_gateway_test
+    tests/integration/relay_secure_gateway_test.cpp)
+target_link_libraries(relay_secure_gateway_test PRIVATE rmt_core)
+add_test(NAME relay_secure_gateway_test COMMAND relay_secure_gateway_test)
+set_tests_properties(relay_secure_gateway_test PROPERTIES TIMEOUT 120)
+
+add_executable(frp_process_supervisor_test
+    tests/integration/frp_process_supervisor_test.cpp)
+target_link_libraries(frp_process_supervisor_test PRIVATE rmt_core)
+add_test(NAME frp_process_supervisor_test COMMAND frp_process_supervisor_test)
+set_tests_properties(frp_process_supervisor_test PROPERTIES TIMEOUT 60)
+
+add_executable(frp_admin_loopback_test
+    tests/integration/frp_admin_loopback_test.cpp)
+target_link_libraries(frp_admin_loopback_test PRIVATE rmt_core)
+add_test(NAME frp_admin_loopback_test COMMAND frp_admin_loopback_test)
+set_tests_properties(frp_admin_loopback_test PROPERTIES TIMEOUT 20)
+
+add_executable(windows_listener_audit_test
+    tests/integration/windows_listener_audit_test.cpp)
+target_link_libraries(windows_listener_audit_test PRIVATE rmt_core)
+add_test(NAME windows_listener_audit_test COMMAND windows_listener_audit_test)
+set_tests_properties(windows_listener_audit_test
+    PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77)
+
+add_executable(frp_stcp_relay_real_e2e_test
+    tests/integration/frp_stcp_relay_real_e2e_test.cpp)
+target_link_libraries(frp_stcp_relay_real_e2e_test PRIVATE rmt_core)
+add_test(NAME frp_stcp_relay_real_e2e_test
+    COMMAND frp_stcp_relay_real_e2e_test)
+set_tests_properties(frp_stcp_relay_real_e2e_test
+    PROPERTIES TIMEOUT 420 SKIP_RETURN_CODE 77)
 
 # multi_session_test (Phase 3: 3 concurrent echo, WIP - async chain hang)
 add_executable(multi_session_test tests/integration/multi_session_test.cpp)

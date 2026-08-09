@@ -24,6 +24,9 @@ enum class SecureChannelState {
     Handshaking,
     PairingPending,
     Open,
+    ShuttingDownSend,
+    SendClosed,
+    ReceiveClosed,
     Closing,
     Closed,
     Failed,
@@ -105,6 +108,11 @@ public:
     void async_read_some(std::size_t maximum_bytes, ReadHandler handler);
     void async_write(std::vector<std::uint8_t> plaintext,
                      WriteHandler handler);
+
+    // Sends TLS close_notify after all already accepted writes complete, then
+    // shuts down the TCP send side while preserving reads until the peer also
+    // closes or close_timeout expires. New writes are rejected immediately.
+    void async_shutdown_send(CompletionHandler handler);
 
     // Completion means close_notify was handed to TCP and the local socket was
     // closed. It does not wait for an acknowledgement from the peer.

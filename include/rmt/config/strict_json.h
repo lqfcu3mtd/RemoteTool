@@ -12,6 +12,8 @@
 // not verified byte-by-byte (only the BOM is rejected, per CONFIG_SPEC.md
 // section 1).
 //
+// Parsing has hard nesting-depth and value-node limits so hostile documents
+// cannot exhaust the process stack or construct an unbounded value tree.
 // No third-party dependencies. Hand-written recursive descent.
 
 #include <cstddef>
@@ -117,6 +119,12 @@ struct JsonParseError {
 // use std::get_if / std::holds_alternative or the helpers below.
 using JsonParseResult = std::variant<JsonValue, JsonParseError>;
 
+struct JsonParseLimits {
+    // Counts the root value as depth 1. Both limits must be non-zero.
+    std::size_t max_depth = 64;
+    std::size_t max_nodes = 65536;
+};
+
 inline bool json_parse_ok(const JsonParseResult& r) noexcept {
     return std::holds_alternative<JsonValue>(r);
 }
@@ -130,5 +138,6 @@ inline const JsonParseError* try_get_json_error(const JsonParseResult& r) noexce
 // Parse a JSON document. Returns either a JsonValue tree or a JsonParseError
 // with location info. Never returns a partial tree on failure.
 JsonParseResult parse_json(std::string_view text);
+JsonParseResult parse_json(std::string_view text, JsonParseLimits limits);
 
 }  // namespace rmt::config

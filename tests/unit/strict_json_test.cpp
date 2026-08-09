@@ -319,6 +319,26 @@ void run_reject_tests() {
     RMT_CHECK_MSG(!json_parse_ok(parse_json("\"\\uDC00\"")), "reject low surrogate alone");
     RMT_CHECK_MSG(!json_parse_ok(parse_json("\"\\uD800\\u0041\"")), "reject high surrogate followed by non-low");
     RMT_CHECK_MSG(!json_parse_ok(parse_json("\"\\uD800abcd\"")), "reject high surrogate not followed by \\u");
+
+    // Resource limits count the root value as depth/node 1.
+    {
+        const JsonParseLimits limits{4, 16};
+        RMT_CHECK(json_parse_ok(parse_json("[[[0]]]", limits)));
+        auto result = parse_json("[[[[0]]]]", limits);
+        const auto* error = try_get_json_error(result);
+        RMT_CHECK(error != nullptr);
+        RMT_CHECK(error->reason.find("depth") != std::string::npos);
+    }
+    {
+        const JsonParseLimits limits{8, 4};
+        RMT_CHECK(json_parse_ok(parse_json("[0,1,2]", limits)));
+        auto result = parse_json("[0,1,2,3]", limits);
+        const auto* error = try_get_json_error(result);
+        RMT_CHECK(error != nullptr);
+        RMT_CHECK(error->reason.find("node") != std::string::npos);
+    }
+    RMT_CHECK(!json_parse_ok(parse_json("null", JsonParseLimits{0, 1})));
+    RMT_CHECK(!json_parse_ok(parse_json("null", JsonParseLimits{1, 0})));
 }
 
 void run_error_position_tests() {

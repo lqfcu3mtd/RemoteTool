@@ -34,9 +34,14 @@ void encode_utf8(std::uint32_t cp, std::string& out) {
 // input text plus a (line, column, offset) cursor for error reporting.
 class Parser {
 public:
-    explicit Parser(std::string_view text) : text_(text) {}
+    Parser(std::string_view text, JsonParseLimits limits)
+        : text_(text), limits_(limits) {}
 
     JsonParseResult parse() {
+        if (limits_.max_depth == 0 || limits_.max_nodes == 0) {
+            return make_error("JSON parse limits must be non-zero");
+        }
+
         // Reject UTF-8 BOM (CONFIG_SPEC.md section 1).
         if (text_.size() >= 3 &&
             static_cast<unsigned char>(text_[0]) == 0xEF &&
@@ -50,7 +55,7 @@ public:
             return make_error("empty input");
         }
 
-        JsonParseResult result = parse_value();
+        JsonParseResult result = parse_value(1);
         if (std::holds_alternative<JsonParseError>(result)) {
             return result;
         }
@@ -65,6 +70,8 @@ public:
 
 private:
     std::string_view text_;
+    JsonParseLimits limits_;
+    std::size_t node_count_ = 0;
     std::size_t pos_ = 0;
     int line_ = 1;
     int col_ = 1;
@@ -99,15 +106,22 @@ private:
         }
     }
 
-    JsonParseResult parse_value() {
+    JsonParseResult parse_value(std::size_t depth) {
         skip_ws();
         if (at_end()) {
             return make_error("unexpected end of input");
         }
+        if (depth > limits_.max_depth) {
+            return make_error("JSON nesting depth exceeds the configured limit");
+        }
+        if (node_count_ >= limits_.max_nodes) {
+            return make_error("JSON value node count exceeds the configured limit");
+        }
+        ++node_count_;
         char c = peek();
         switch (c) {
-            case '{': return parse_object();
-            case '[': return parse_array();
+            case '{': return parse_object(depth);
+            case '[': return parse_array(depth);
             case '"': return parse_string_value();
             case 't':
             case 'f': return parse_bool_literal();
@@ -123,7 +137,7 @@ private:
         }
     }
 
-    JsonParseResult parse_object() {
+    JsonParseResult parse_object(std::size_t depth) {
         advance();  // consume '{'
         JsonObject obj;
         std::unordered_set<std::string> seen;
@@ -159,7 +173,7 @@ private:
             }
             advance();  // consume ':'
 
-            JsonParseResult val_result = parse_value();
+            JsonParseResult val_result = parse_value(depth + 1U);
             if (auto* err = std::get_if<JsonParseError>(&val_result)) {
                 return std::move(*err);
             }
@@ -187,7 +201,7 @@ private:
         }
     }
 
-    JsonParseResult parse_array() {
+    JsonParseResult parse_array(std::size_t depth) {
         advance();  // consume '['
         JsonArray arr;
 
@@ -198,7 +212,7 @@ private:
         }
 
         while (true) {
-            JsonParseResult val_result = parse_value();
+            JsonParseResult val_result = parse_value(depth + 1U);
             if (auto* err = std::get_if<JsonParseError>(&val_result)) {
                 return std::move(*err);
             }
@@ -546,7 +560,11 @@ JsonValue JsonValue::make_object(JsonObject v) {
 // --- Public entry point ---
 
 JsonParseResult parse_json(std::string_view text) {
-    Parser p(text);
+    return parse_json(text, JsonParseLimits{});
+}
+
+JsonParseResult parse_json(std::string_view text, JsonParseLimits limits) {
+    Parser p(text, limits);
     return p.parse();
 }
 

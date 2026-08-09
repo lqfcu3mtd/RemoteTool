@@ -1,6 +1,6 @@
 # RemoteTool 开发状态
 
-- 更新日期：2026-08-09
+- 更新日期：2026-08-10
 - 当前分支：`codex/frp-runtime-foundation`
 - 事实来源：本文件是项目进度、已知限制和发布状态的唯一真实来源
 
@@ -8,12 +8,13 @@
 
 当前仓库可用于显式 Legacy `insecure-dev` 隧道回归和 FRP Runtime 基础开发，**不能安全
 发布或部署到公网**。默认与 Release 构建不再生成 Legacy GUI，正式发布入口也会在任何
-输出变更前拒绝；阶段 C 的窄 SecureChannel 样机已完成本机代码和自动化，但真实 Relay、
-长期密钥配对和 RemoteE 目标策略仍未完成。
+输出变更前拒绝；阶段 D 已把阶段 C SecureChannel 接入 M/E 等价安全网关，并完成严格 FRP
+配置、Store、Admin 和进程边界的本机代码与自动化，但真实 FRP STCP 运行受当前机器的
+Windows 防护、缺失 `frps`/Go 和测试证书阻断，长期密钥配对与 RemoteE 目标策略仍未完成。
 
 RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 架构基线，但新的
-SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路、身份控制协议、服务模式和
-三角色正式产品尚未实现。
+真实 Relay、身份控制协议、服务模式和三角色正式产品尚未完成。等价网关自动化通过不替代
+真实 STCP、抓包、目标 Windows 实机或正式发布门禁。
 
 ## 分工作线状态
 
@@ -21,10 +22,10 @@ SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路�
 |---|---|---|---|
 | Legacy 两端原型 | 仅显式 Debug `insecure-dev` 可用，安全发布不合格 | 带警告文件名/UI/启动确认的两个 Win32 GUI、RMT/1、TCP Session、Loopback 转发 | 不进入正式版本；只作迁移和等价回归参考 |
 | FRP Runtime 基础 Tasks 1～6 | 已实现 | 固定 FRP、类型边界、清单校验、私有目录、秘密存储、并发安全释放 | 真实产品链路尚未消费这些能力 |
-| 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 D～H 继续实现 |
+| 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 E～H 继续实现 |
 | 阶段 B：发布护栏/构建隔离 | 代码与自动化门禁已通过；Windows UI 人工检查未完成 | 默认/Release 无 Legacy 目标；Debug 显式开关、名称/UI/启动确认；发布拒绝保留旧 dist；独立构建树和工具链契约 | 完成 Windows 10/11/Server 2016 窗口警告人工检查；正式发布仍由后续安全门禁阻断 |
 | 阶段 C：SecureChannel | 本机代码与自动化完成；实机和独立密码学复核未完成 | 唯一栈为 Schannel/SSPI + CNG；TLS 1.2 ECDHE-ECDSA AES-GCM、双向证书/SPKI pin、RFC 5705 数字比较、有界异步生命周期和拒绝路径已形成窄样机 | Windows 10 ESU/LTSC、Windows 11、Server 2016 实机矩阵；独立密码学复核；Release 体积测量；接入阶段 D/E 产品链路 |
-| 阶段 D：Relay 纵向样机 | 未开始 | FRP v0.69.1 已固定 | 真实 STCP、单端口 S、M/E 端到端网关和抓包验证 |
+| 阶段 D：Relay 纵向样机 | 本机代码与等价自动化完成；真实 FRP/抓包 NOT RUN | 严格 TOML/Store/Admin、受控 FRP 进程、M/E SPKI 固定网关、mapping/generation/连接上限、100 MiB/慢读/半关闭/拒绝路径；环境驱动真实 E2E | 在具备可执行 frpc/frps、测试 CA/证书和抓包条件的机器运行真实 STCP、监听面、重启与元数据门禁 |
 | 阶段 E：身份/控制/Relay 授权 | 未开始 | 协议职责和身份边界已定义 | M/E 与 M/S 配对、Relay grant、新控制协议、默认拒绝 |
 | 阶段 F：目标白名单与 YOLO | 未开始 | RemoteE 最终授权语义已定义 | 多申请、审批、白名单、YOLO、吊销、过期与重放测试 |
 | 阶段 G：服务、本机边界与手动路由 | 未开始 | 便携/服务目录、SID 权限和手动路由已定义 | Windows Service、ACL IPC、SID、Direct/Relay、生命周期与故障测试 |
@@ -69,6 +70,50 @@ SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路�
   `build/release` 与 `build/frp`；预设检查预期编译器并拒绝缓存错配。
 
 ## 最新验证证据
+
+### 2026-08-10：阶段 D 安全 FRP STCP Relay 纵向基础
+
+- 新增严格 FRP 配置、Store 和 Admin 边界：只允许 TCP wire v2、双向 FRP TLS、显式 CA/证书/
+  私钥/server name/token file、回环 Admin/visitor/proxy bind，以及精确 STCP proxy/visitor 字段；未知
+  JSON、深层/超宽 JSON、未知响应字段、非回环地址、非法端口、禁用 mutation 和宽松 HTTP framing
+  默认拒绝。Store mutation 一旦发出，无论成功、冲突、服务错误、超时或响应解析失败，都会读取
+  权威状态对账。
+- FRP 进程边界在 verifier 前锁定并验证 executable、config 和恰好四个 credential input；拒绝
+  reparse、文件替换、hardlink alias 和身份变化，严格 verify 后才以受控 Job 启动。M/E 走有界
+  Admin stop，S 先等待活动连接归零；stop/cancel、输出读取和清理共享总 deadline，日志输出先脱敏。
+- M/E SecureChannel 网关要求 Paired 状态和双方 SPKI pin，严格校验 `mapping_id + generation`，E 只在
+  认证通过后连接预置 numeric IPv4 目标；业务字节必须等 E ACK，连接上限在 M 发送 open 前预留，
+  拒绝不会触达目标。透明字节流支持背压和 TLS 半关闭，没有明文、弱协议或 FRP 直连目标 fallback。
+- 网关限制为最多 128 个业务连接，并以 128 MiB managed-buffer 公式覆盖 SecureChannel 缓冲、写队列、
+  relay buffer 和待认证连接；缓存只在授权后分配，分配失败默认拒绝。监听审计枚举指定 PID 的 TCP/
+  UDP IPv4/IPv6 端点并按精确 allow-list 拒绝额外监听，但这是时点快照，不替代持续监控。
+- MSVC 与 MinGW 受影响的 11 项 targeted CTest 均退出 0：10 Passed、0 Failed、真实 FRP E2E 1
+  Skipped。对应核心直接测试在两工具链分别为：`strict_json_test` 181/0、
+  `frp_config_generator_test` 221/0、`frp_store_models_test` 356/0、
+  `frp_admin_client_test` 285/0、`windows_executable_version_probe_test` 43/0、
+  `secure_channel_loopback_test` 229/0、`relay_secure_gateway_test` 331/0、
+  `frp_process_supervisor_test` 170/0、`frp_admin_loopback_test` 161/0、
+  `windows_listener_audit_test` 57/0；均 0 failed、退出码 0。
+- 两套独立 Debug 构建树完整构建均退出 0。MSVC 与 MinGW 完整 CTest 各注册 42 项、启用 41 项：
+  40 Passed、0 Failed、真实 FRP E2E 1 Skipped，退出码 0；`multi_session_test` 1 项 Disabled，未运行
+  且未计入通过。最终顺序全量耗时分别为 33.36 秒和 37.47 秒。
+- `python tools\\smoke_e2e.py` 退出 0，256 KiB 随机流和 20 KiB 文本流双向 SHA-256 一致；这只
+  是 Legacy 等价回归。新的等价数据面自动化另外覆盖 1 B、16 KiB、64 KiB、2 MiB、100 MiB、
+  慢读、半关闭、断连、取消、并发关闭、M/E 网关重建、generation 和拒绝路径。
+- 本机等价数据面 30 分钟混合稳定性门禁运行 1803 秒、130 轮、676 次进程调用，其中 Legacy smoke
+  26 次；全部退出 0且轮间残留进程为 0。五项循环测试各运行 130 次，首轮/末轮/全程峰值分别为：
+  SecureChannel 工作集 27,557,888/27,545,600/28,229,632 字节、句柄 210/210/216、线程
+  6/6/6；Relay gateway 21,671,936/20,303,872/22,913,024、219/219/226、6/6/6；进程
+  supervisor 7,360,512/7,102,464/7,778,304、151/146/152、7/7/8；Admin loopback
+  5,984,256/6,021,120/12,541,952、93/93/99、6/6/6；listener audit
+  2,662,400/2,662,400/2,666,496、53/53/53、1/1/1。未观察到跨新进程轮次的持续线性增长。
+- 首次把两套完整 CTest 并行运行时，MSVC `frp_process_supervisor_test` 被原 30 秒外层 CTest
+  timeout 终止；隔离 `--repeat until-fail:3` 每轮 2.31～2.32 秒均通过，顺序完整 CTest 也为
+  2.31 秒通过。外层 TIMEOUT 调整为 60 秒以容纳宿主竞争；没有用重试掩盖确定性产品失败。
+- 环境驱动真实 FRP harness 已实现，包含生产 verifier/version probe、严格三进程配置、Store 对账、
+  STCP 串联 M/E 网关、1 MiB 双 SHA/半关闭、S 重启与 Store 恢复、三 PID 精确监听审计和 S 输出
+  元数据扫描；当前机器缺少 `frps`、Go、测试 CA/证书，且现有 `frpc.exe` 被应用控制以 Access
+  denied 阻止，因此 MSVC/MinGW 均以明确 CTest Skip/退出码 77 记录为 `NOT RUN`。
 
 ### 2026-08-09：阶段 C SecureChannel 窄样机
 
@@ -128,7 +173,8 @@ SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路�
 
 ### 尚未执行
 
-- 真实 FRP Relay 纵向样机：`NOT RUN`，尚未实现。
+- 真实 FRP Relay 纵向样机：harness 已实现，但本机实际运行 `NOT RUN`；缺少 `frps`、Go、测试
+  CA/证书，且现有 `frpc.exe` 被应用控制以 Access denied 阻止。等价网关自动化不能替代真实 STCP。
 - FRP v0.69.1 本机重建与当前二进制启动：`NOT RUN`；本机找不到 Go，现有 `frpc.exe`
   被系统以 Access denied 阻止，`frps.exe` 已被 Windows 防护隔离或阻止。源码契约仍由
   `frp_dependency_contract_test` 验证，不能据此声称真实 FRP 进程已运行。
@@ -142,7 +188,8 @@ SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路�
   直接散列原始握手字节，则该方案仍是发布阻断。
 - MSVC/MinGW Release 的 SecureChannel 产物增量体积：`NOT RUN`，将在阶段 H 发布工程中
   测量；Schannel/CNG 本身是 Windows 系统组件而非 bundled 静态库。
-- 30 分钟混合稳定性测试：`NOT RUN`，应在首个正式版本门禁执行。
+- 阶段 D 本机等价数据面 30 分钟混合稳定性测试已执行并通过；完整三角色产品 + 真实 FRP 的正式
+  30 分钟发布门禁仍为 `NOT RUN`，必须在阶段 H 和具备外部前提的机器重新执行。
 - 8 小时 soak：`NOT RUN`，属于扩大部署前可选项，不是当前强制门禁。
 
 ## 当前发布阻断项
@@ -150,22 +197,21 @@ SecureChannel 尚未接入真实 Relay 或三角色产品；Relay 纵向链路�
 1. Legacy server-side TLS 缺失，当前公网链路为明文。
 2. 配对码仍是 UI/标识层行为，没有蓝牙式临时会话、双端数字确认和长期公钥绑定。
 3. `target_policy` 未接入 Legacy Agent 运行路径，不能提供 RemoteE 最终目标授权。
-4. SecureChannel 窄样机尚未接入 M/E 端到端业务网关或真实 Direct/Relay 产品链路，且目标
-   Windows 实机与独立密码学复核尚未完成。
-5. 真实 FRP STCP Relay、M/S 绑定和 M 签发的 E 中继授权尚未实现。
+4. SecureChannel 已接入 M/E 等价业务网关，但尚未进入三角色产品或在真实 Direct/FRP STCP
+   链路运行；目标 Windows 实机与独立密码学复核也未完成。
+5. 当前机器无法执行完整 FRP STCP；M/S 绑定和 M 签发的 E 中继授权尚未实现。
 6. RemoteE/RemoteS Windows Service、ACL IPC、服务身份状态目录和权限矩阵尚未实现。
-7. 三角色单 EXE、正式签名、Windows 实机矩阵、128 并发和 30 分钟稳定性门禁未完成；正式
+7. 三角色单 EXE、正式签名、Windows 实机矩阵、真实 FRP 128 并发和完整产品 30 分钟稳定性门禁未完成；正式
    发布入口因此稳定拒绝且不修改既有 `dist`。
 
 只要以上任一安全或发布阻断项存在，就不得宣称产品可安全发布。
 
 ## 下一步
 
-按新版路线图执行阶段 D：
+按新版路线图执行阶段 E：
 
-1. 生成并严格验证 FRP TLS、STCP proxy/visitor 与 Store 配置；
-2. 实现 M/E 回环安全网关，让真实 STCP 只承载阶段 C SecureChannel 密文；
-3. 验证 RemoteS 不获得目标授权详情、不得触发明文或弱协议 fallback；
-4. 覆盖断连、超时、取消、并发关闭、进程重启和等价数据面；
-5. 当前 FRP 进程若继续被 Windows 防护阻断，保留真实 E2E 为 `NOT RUN`，但完成所有可独立
-   验证的配置、网关、生命周期和拒绝自动化。
+1. 把 `device_id` 固定为可重复、可修改的显示名称，产品身份只使用长期公钥；
+2. 完成 RemoteM 发起、RemoteE 双端数字确认后才提交长期密钥的 M/E 配对；
+3. 完成 M/S 配对、RemoteM 签发且 RemoteS 严格验证的 RemoteE Relay grant；
+4. 建立与业务映射字节流完全分离的新控制协议，所有认证、代次、重放和授权失败默认拒绝；
+5. 保留阶段 D 环境驱动真实 STCP harness，外部前提恢复后补跑，不阻断仍可完成的 E～H 代码。

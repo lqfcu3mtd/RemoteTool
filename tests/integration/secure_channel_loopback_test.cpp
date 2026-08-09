@@ -80,9 +80,38 @@ struct CapturingProxy : public std::enable_shared_from_this<CapturingProxy> {
         client_to_server_paused = true;
     }
 
+    void resume_client_to_server() {
+        if (!client_to_server_paused) {
+            return;
+        }
+        client_to_server_paused = false;
+        if (paused_client_bytes.empty()) {
+            relay_client_to_server();
+            return;
+        }
+        auto self = shared_from_this();
+        auto bytes = std::make_shared<std::vector<std::uint8_t>>(
+            std::move(paused_client_bytes));
+        asio::async_write(
+            server_side, asio::buffer(*bytes),
+            [self, bytes](const std::error_code& write_error,
+                          std::size_t /*written*/) {
+                if (write_error) {
+                    self->close();
+                    return;
+                }
+                self->relay_client_to_server();
+            });
+    }
+
     void tamper_next_client_record() noexcept {
         tamper_client_to_server = true;
         tamper_client_bytes_to_skip = 5;
+    }
+
+    void append_after_next_client_record() noexcept {
+        append_after_client_record = true;
+        buffered_client_record.clear();
     }
 
     void relay_client_to_server() {
@@ -94,6 +123,50 @@ struct CapturingProxy : public std::enable_shared_from_this<CapturingProxy> {
                     std::error_code ignored;
                     self->server_side.shutdown(tcp::socket::shutdown_send,
                                                ignored);
+                    return;
+                }
+                if (self->append_after_client_record) {
+                    self->buffered_client_record.insert(
+                        self->buffered_client_record.end(),
+                        self->client_buffer.begin(),
+                        self->client_buffer.begin() + size);
+                    if (self->buffered_client_record.size() < 5) {
+                        self->relay_client_to_server();
+                        return;
+                    }
+                    const std::size_t record_size =
+                        5U +
+                        (static_cast<std::size_t>(
+                             self->buffered_client_record[3])
+                         << 8U) +
+                        self->buffered_client_record[4];
+                    if (record_size > 64U * 1024U + 5U) {
+                        self->close();
+                        return;
+                    }
+                    if (self->buffered_client_record.size() < record_size) {
+                        self->relay_client_to_server();
+                        return;
+                    }
+                    auto bytes =
+                        std::make_shared<std::vector<std::uint8_t>>(
+                            std::move(self->buffered_client_record));
+                    bytes->insert(bytes->end(), {0xdeU, 0xadU, 0xbeU,
+                                                 0xefU, 0x01U});
+                    self->client_to_server.insert(
+                        self->client_to_server.end(), bytes->begin(),
+                        bytes->end());
+                    self->append_after_client_record = false;
+                    asio::async_write(
+                        self->server_side, asio::buffer(*bytes),
+                        [self, bytes](const std::error_code& write_error,
+                                      std::size_t /*written*/) {
+                            if (write_error) {
+                                self->close();
+                                return;
+                            }
+                            self->relay_client_to_server();
+                        });
                     return;
                 }
                 if (self->tamper_client_to_server) {
@@ -112,6 +185,7 @@ struct CapturingProxy : public std::enable_shared_from_this<CapturingProxy> {
                     self->client_buffer.begin(),
                     self->client_buffer.begin() + size);
                 if (self->client_to_server_paused) {
+                    self->paused_client_bytes = *bytes;
                     return;
                 }
                 asio::async_write(
@@ -170,8 +244,11 @@ struct CapturingProxy : public std::enable_shared_from_this<CapturingProxy> {
     std::vector<std::uint8_t> client_to_server;
     std::vector<std::uint8_t> server_to_client;
     bool client_to_server_paused = false;
+    std::vector<std::uint8_t> paused_client_bytes;
     bool tamper_client_to_server = false;
     std::size_t tamper_client_bytes_to_skip = 0;
+    bool append_after_client_record = false;
+    std::vector<std::uint8_t> buffered_client_record;
 };
 
 struct ProxiedSockets {
@@ -831,6 +908,173 @@ void test_active_write_close_deadline(
     RMT_CHECK(close_result->callback_count == 1);
 }
 
+void test_active_write_drains_before_half_close(
+    asio::io_context& io,
+    const std::shared_ptr<WindowsTlsIdentity>& client_identity,
+    const std::shared_ptr<WindowsTlsIdentity>& server_identity) {
+    auto sockets = make_proxied_sockets(io);
+    sockets.client.set_option(asio::socket_base::send_buffer_size(1024));
+    sockets.proxy->client_side.set_option(
+        asio::socket_base::receive_buffer_size(1024));
+
+    constexpr std::size_t kPayloadSize = 96U * 1024U;
+    auto client_options = paired_options(
+        SecureChannelRole::Client, client_identity,
+        server_identity->spki_pin());
+    client_options.max_write_queue_bytes = kPayloadSize;
+    client_options.max_write_size = kPayloadSize;
+    auto client = SecureChannel::create(std::move(sockets.client),
+                                        std::move(client_options));
+    auto server = SecureChannel::create(
+        std::move(sockets.server),
+        paired_options(SecureChannelRole::Server, server_identity,
+                       client_identity->spki_pin()));
+    const auto handshake = handshake_pair(io, client, server);
+    RMT_CHECK(!handshake.client_error);
+    RMT_CHECK(!handshake.server_error);
+
+    std::vector<std::uint8_t> payload(kPayloadSize);
+    for (std::size_t index = 0; index < payload.size(); ++index) {
+        payload[index] = static_cast<std::uint8_t>((index * 37U) & 0xffU);
+    }
+    auto reader = std::make_shared<ReadCollector>(server, payload.size(),
+                                                  3U * 1024U);
+    reader->start();
+
+    struct HalfCloseDrainResult {
+        int sequence = 0;
+        int write_callback_count = 0;
+        int shutdown_callback_count = 0;
+        int write_callback_order = 0;
+        int shutdown_callback_order = 0;
+        std::size_t written = 0;
+        SecureChannelError write_error;
+        SecureChannelError shutdown_error;
+    };
+    auto result = std::make_shared<HalfCloseDrainResult>();
+    sockets.proxy->pause_client_to_server();
+    client->async_write(
+        payload, [result](SecureChannelError error, std::size_t written) {
+            result->write_error = std::move(error);
+            result->written = written;
+            result->write_callback_order = ++result->sequence;
+            ++result->write_callback_count;
+        });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [proxy = sockets.proxy] {
+                      return !proxy->paused_client_bytes.empty();
+                  },
+                  std::chrono::seconds(2)),
+        "bounded proxy did not capture an in-flight TLS record");
+    RMT_CHECK(!sockets.proxy->paused_client_bytes.empty());
+    RMT_CHECK(result->write_callback_count == 0);
+
+    client->async_shutdown_send([result](SecureChannelError error) {
+        result->shutdown_error = std::move(error);
+        result->shutdown_callback_order = ++result->sequence;
+        ++result->shutdown_callback_count;
+    });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [client] {
+                      return client->state() ==
+                             SecureChannelState::ShuttingDownSend;
+                  },
+                  std::chrono::seconds(2)),
+        "send shutdown was not accepted while the TLS write was active");
+    RMT_CHECK(result->write_callback_count == 0);
+    RMT_CHECK(result->shutdown_callback_count == 0);
+
+    sockets.proxy->resume_client_to_server();
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [reader, result] {
+                      return reader->done &&
+                             result->write_callback_count == 1 &&
+                             result->shutdown_callback_count == 1;
+                  },
+                  kOperationTimeout),
+        "active TLS write did not drain before send shutdown");
+    RMT_CHECK(!reader->error);
+    RMT_CHECK(reader->bytes == payload);
+    RMT_CHECK(result->write_callback_count == 1);
+    RMT_CHECK(result->shutdown_callback_count == 1);
+    RMT_CHECK(!result->write_error);
+    RMT_CHECK(!result->shutdown_error);
+    RMT_CHECK(result->written == payload.size());
+    RMT_CHECK(result->write_callback_order > 0);
+    RMT_CHECK(result->write_callback_order < result->shutdown_callback_order);
+    RMT_CHECK(client->state() == SecureChannelState::SendClosed);
+
+    struct PeerCloseDrainResult {
+        int server_read_callback_count = 0;
+        int client_read_callback_count = 0;
+        int server_shutdown_callback_count = 0;
+        SecureChannelError server_read_error;
+        SecureChannelError client_read_error;
+        SecureChannelError server_shutdown_error;
+    };
+    auto peer_close = std::make_shared<PeerCloseDrainResult>();
+    server->async_read_some(
+        1, [peer_close](SecureChannelError error,
+                        std::vector<std::uint8_t> data) {
+            peer_close->server_read_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++peer_close->server_read_callback_count;
+        });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [peer_close] {
+                      return peer_close->server_read_callback_count == 1;
+                  },
+                  kOperationTimeout),
+        "server did not drain the client close_notify");
+    RMT_CHECK(peer_close->server_read_error.code ==
+              SecureChannelErrorCode::PeerClosed);
+    RMT_CHECK(server->state() == SecureChannelState::ReceiveClosed);
+
+    client->async_read_some(
+        1, [peer_close](SecureChannelError error,
+                        std::vector<std::uint8_t> data) {
+            peer_close->client_read_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++peer_close->client_read_callback_count;
+        });
+    server->async_shutdown_send([peer_close](SecureChannelError error) {
+        peer_close->server_shutdown_error = std::move(error);
+        ++peer_close->server_shutdown_callback_count;
+    });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [peer_close, client, server] {
+                      return peer_close->server_read_callback_count == 1 &&
+                             peer_close->client_read_callback_count == 1 &&
+                             peer_close->server_shutdown_callback_count == 1 &&
+                             client->state() == SecureChannelState::Closed &&
+                             server->state() == SecureChannelState::Closed;
+                  },
+                  kOperationTimeout),
+        "bidirectional close_notify drain after active write timed out");
+    RMT_CHECK(peer_close->server_read_callback_count == 1);
+    RMT_CHECK(peer_close->client_read_callback_count == 1);
+    RMT_CHECK(peer_close->server_shutdown_callback_count == 1);
+    RMT_CHECK(peer_close->client_read_error.code ==
+              SecureChannelErrorCode::PeerClosed);
+    RMT_CHECK(!peer_close->server_shutdown_error);
+
+    const int reader_callback_count = reader->callback_count;
+    sockets.proxy->close();
+    (void)run_until(io, [] { return false; },
+                    std::chrono::milliseconds(200));
+    RMT_CHECK(result->write_callback_count == 1);
+    RMT_CHECK(result->shutdown_callback_count == 1);
+    RMT_CHECK(peer_close->server_read_callback_count == 1);
+    RMT_CHECK(peer_close->client_read_callback_count == 1);
+    RMT_CHECK(peer_close->server_shutdown_callback_count == 1);
+    RMT_CHECK(reader->callback_count == reader_callback_count);
+}
+
 void test_peer_close_notify(
     asio::io_context& io,
     const std::shared_ptr<WindowsTlsIdentity>& client_identity,
@@ -848,39 +1092,285 @@ void test_peer_close_notify(
     RMT_CHECK(!handshake.client_error);
     RMT_CHECK(!handshake.server_error);
 
-    auto read_result = std::make_shared<DataTransferResult>();
+    const std::vector<std::uint8_t> request = {0x10U, 0x20U, 0x30U};
+    const std::vector<std::uint8_t> response = {0x41U, 0x42U, 0x43U,
+                                                0x44U};
+    auto request_result = std::make_shared<DataTransferResult>();
     server->async_read_some(
-        1, [read_result](SecureChannelError error,
-                         std::vector<std::uint8_t> data) {
-            read_result->server_error = std::move(error);
-            read_result->server_size = data.size();
-            ++read_result->callback_count;
+        request.size(),
+        [request_result, request](SecureChannelError error,
+                                  std::vector<std::uint8_t> data) {
+            request_result->server_error = std::move(error);
+            request_result->server_size = data.size();
+            RMT_CHECK(data == request);
+            ++request_result->callback_count;
         });
-    auto close_result = std::make_shared<HandshakeResult>();
-    client->async_close([close_result](SecureChannelError error) {
-        close_result->client_error = std::move(error);
-        ++close_result->callback_count;
+    client->async_write(
+        request, [request_result](SecureChannelError error,
+                                  std::size_t written) {
+            request_result->client_error = std::move(error);
+            request_result->client_size = written;
+            ++request_result->callback_count;
+        });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [request_result] {
+                      return request_result->callback_count == 2;
+                  },
+                  kOperationTimeout),
+        "TLS half-close request transfer timed out");
+    RMT_CHECK(!request_result->client_error);
+    RMT_CHECK(!request_result->server_error);
+    RMT_CHECK(request_result->client_size == request.size());
+    RMT_CHECK(request_result->server_size == request.size());
+
+    auto half_close = std::make_shared<HandshakeResult>();
+    server->async_read_some(
+        1, [half_close](SecureChannelError error,
+                        std::vector<std::uint8_t> data) {
+            half_close->server_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++half_close->callback_count;
+        });
+    client->async_shutdown_send([half_close](SecureChannelError error) {
+        half_close->client_error = std::move(error);
+        ++half_close->callback_count;
     });
     RMT_CHECK_MSG(
         run_until(io,
-                  [read_result, close_result, server] {
-                      return read_result->callback_count == 1 &&
-                             close_result->callback_count == 1 &&
-                             server->state() != SecureChannelState::Closing;
+                  [half_close] {
+                      return half_close->callback_count == 2;
                   },
                   kOperationTimeout),
-        "peer close_notify handling timed out");
-    RMT_CHECK(!close_result->client_error);
-    RMT_CHECK(read_result->server_error.code ==
+        "TLS send-side half-close timed out");
+    RMT_CHECK(!half_close->client_error);
+    RMT_CHECK(half_close->server_error.code ==
               SecureChannelErrorCode::PeerClosed);
-    RMT_CHECK(read_result->server_size == 0);
-    RMT_CHECK(server->state() == SecureChannelState::Closed);
+    RMT_CHECK(client->state() == SecureChannelState::SendClosed);
+    RMT_CHECK(server->state() == SecureChannelState::ReceiveClosed);
+
+    auto rejected_write = std::make_shared<DataTransferResult>();
+    client->async_write(
+        std::vector<std::uint8_t>{0x99U},
+        [rejected_write](SecureChannelError error, std::size_t written) {
+            rejected_write->client_error = std::move(error);
+            rejected_write->client_size = written;
+            ++rejected_write->callback_count;
+        });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [rejected_write] {
+                      return rejected_write->callback_count == 1;
+                  },
+                  kOperationTimeout),
+        "write-after-half-close rejection timed out");
+    RMT_CHECK(rejected_write->client_error.code ==
+              SecureChannelErrorCode::InvalidState);
+    RMT_CHECK(rejected_write->client_size == 0);
+
+    auto response_result = std::make_shared<DataTransferResult>();
+    client->async_read_some(
+        response.size(),
+        [response_result, response](SecureChannelError error,
+                                    std::vector<std::uint8_t> data) {
+            response_result->client_error = std::move(error);
+            response_result->client_size = data.size();
+            RMT_CHECK(data == response);
+            ++response_result->callback_count;
+        });
+    server->async_write(
+        response, [response_result](SecureChannelError error,
+                                    std::size_t written) {
+            response_result->server_error = std::move(error);
+            response_result->server_size = written;
+            ++response_result->callback_count;
+        });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [response_result] {
+                      return response_result->callback_count == 2;
+                  },
+                  kOperationTimeout),
+        "TLS response after peer half-close timed out");
+    RMT_CHECK(!response_result->client_error);
+    RMT_CHECK(!response_result->server_error);
+    RMT_CHECK(response_result->client_size == response.size());
+    RMT_CHECK(response_result->server_size == response.size());
+
+    auto finish = std::make_shared<HandshakeResult>();
+    client->async_read_some(
+        1, [finish](SecureChannelError error,
+                    std::vector<std::uint8_t> data) {
+            finish->client_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++finish->callback_count;
+        });
+    server->async_shutdown_send([finish](SecureChannelError error) {
+        finish->server_error = std::move(error);
+        ++finish->callback_count;
+    });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [finish, client, server] {
+                      return finish->callback_count == 2 &&
+                             client->state() == SecureChannelState::Closed &&
+                             server->state() == SecureChannelState::Closed;
+                  },
+                  kOperationTimeout),
+        "TLS bidirectional half-close completion timed out");
+    RMT_CHECK(finish->client_error.code ==
+              SecureChannelErrorCode::PeerClosed);
+    RMT_CHECK(!finish->server_error);
 
     sockets.proxy->close();
     (void)run_until(io, [] { return false; },
                     std::chrono::milliseconds(150));
-    RMT_CHECK(read_result->callback_count == 1);
-    RMT_CHECK(close_result->callback_count == 1);
+    RMT_CHECK(half_close->callback_count == 2);
+    RMT_CHECK(finish->callback_count == 2);
+}
+
+void test_half_close_deadline(
+    asio::io_context& io,
+    const std::shared_ptr<WindowsTlsIdentity>& client_identity,
+    const std::shared_ptr<WindowsTlsIdentity>& server_identity) {
+    auto sockets = make_direct_sockets(io);
+    auto client_options = paired_options(
+        SecureChannelRole::Client, client_identity,
+        server_identity->spki_pin());
+    client_options.close_timeout = std::chrono::milliseconds(120);
+    auto client = SecureChannel::create(std::move(sockets.first),
+                                        std::move(client_options));
+    auto server = SecureChannel::create(
+        std::move(sockets.second),
+        paired_options(SecureChannelRole::Server, server_identity,
+                       client_identity->spki_pin()));
+    const auto handshake = handshake_pair(io, client, server);
+    RMT_CHECK(!handshake.client_error);
+    RMT_CHECK(!handshake.server_error);
+
+    auto result = std::make_shared<HandshakeResult>();
+    client->async_read_some(
+        1, [result](SecureChannelError error,
+                    std::vector<std::uint8_t> data) {
+            result->client_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++result->callback_count;
+        });
+    client->async_shutdown_send([result](SecureChannelError error) {
+        result->server_error = std::move(error);
+        ++result->callback_count;
+    });
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [result] { return result->callback_count == 2; },
+                  std::chrono::seconds(2)),
+        "TLS half-close total deadline did not complete pending read");
+    RMT_CHECK(!result->server_error);
+    RMT_CHECK(result->client_error.code == SecureChannelErrorCode::IoError);
+    RMT_CHECK(client->state() == SecureChannelState::Failed);
+    server->cancel();
+    (void)run_until(io, [] { return false; },
+                    std::chrono::milliseconds(150));
+    RMT_CHECK(result->callback_count == 2);
+}
+
+void test_close_notify_trailing_ciphertext_rejected(
+    asio::io_context& io,
+    const std::shared_ptr<WindowsTlsIdentity>& client_identity,
+    const std::shared_ptr<WindowsTlsIdentity>& server_identity) {
+    auto sockets = make_proxied_sockets(io);
+    auto proxy = sockets.proxy;
+    auto client = SecureChannel::create(
+        std::move(sockets.client),
+        paired_options(SecureChannelRole::Client, client_identity,
+                       server_identity->spki_pin()));
+    auto server = SecureChannel::create(
+        std::move(sockets.server),
+        paired_options(SecureChannelRole::Server, server_identity,
+                       client_identity->spki_pin()));
+    const auto handshake = handshake_pair(io, client, server);
+    RMT_CHECK(!handshake.client_error);
+    RMT_CHECK(!handshake.server_error);
+
+    auto result = std::make_shared<HandshakeResult>();
+    server->async_read_some(
+        1, [result](SecureChannelError error,
+                    std::vector<std::uint8_t> data) {
+            result->server_error = std::move(error);
+            RMT_CHECK(data.empty());
+            ++result->callback_count;
+        });
+    proxy->append_after_next_client_record();
+    client->async_shutdown_send([result](SecureChannelError error) {
+        result->client_error = std::move(error);
+        ++result->callback_count;
+    });
+    RMT_CHECK_MSG(
+        run_until(io, [result] { return result->callback_count == 2; },
+                  kOperationTimeout),
+        "close_notify trailing ciphertext rejection timed out");
+    RMT_CHECK(!result->client_error);
+    RMT_CHECK(result->server_error.code ==
+              SecureChannelErrorCode::TlsProtocol);
+    RMT_CHECK(server->state() == SecureChannelState::Failed);
+    client->cancel();
+    proxy->close();
+    (void)run_until(io, [] { return false; },
+                    std::chrono::milliseconds(150));
+    RMT_CHECK(result->callback_count == 2);
+}
+
+void test_simultaneous_half_close_without_reads(
+    asio::io_context& io,
+    const std::shared_ptr<WindowsTlsIdentity>& client_identity,
+    const std::shared_ptr<WindowsTlsIdentity>& server_identity) {
+    auto sockets = make_direct_sockets(io);
+    auto client_options = paired_options(
+        SecureChannelRole::Client, client_identity,
+        server_identity->spki_pin());
+    auto server_options = paired_options(
+        SecureChannelRole::Server, server_identity,
+        client_identity->spki_pin());
+    client_options.close_timeout = std::chrono::milliseconds(150);
+    server_options.close_timeout = std::chrono::milliseconds(150);
+    auto client = SecureChannel::create(std::move(sockets.first),
+                                        std::move(client_options));
+    auto server = SecureChannel::create(std::move(sockets.second),
+                                        std::move(server_options));
+    const auto handshake = handshake_pair(io, client, server);
+    RMT_CHECK(!handshake.client_error);
+    RMT_CHECK(!handshake.server_error);
+
+    auto result = std::make_shared<std::pair<int, int>>(0, 0);
+    const auto on_shutdown = [result](SecureChannelError error) {
+        if (error) {
+            ++result->second;
+        }
+        ++result->first;
+    };
+    client->async_shutdown_send(on_shutdown);
+    client->async_shutdown_send(on_shutdown);
+    server->async_shutdown_send(on_shutdown);
+    server->async_shutdown_send(on_shutdown);
+    RMT_CHECK_MSG(
+        run_until(io, [result] { return result->first == 4; },
+                  kOperationTimeout),
+        "simultaneous TLS send shutdown callbacks timed out");
+    RMT_CHECK(result->first == 4);
+    RMT_CHECK(result->second == 0);
+    RMT_CHECK_MSG(
+        run_until(io,
+                  [client, server] {
+                      return client->state() == SecureChannelState::Failed &&
+                             server->state() == SecureChannelState::Failed;
+                  },
+                  std::chrono::seconds(2)),
+        "half-close without an application reader was not bounded");
+    RMT_CHECK(client->state() == SecureChannelState::Failed);
+    RMT_CHECK(server->state() == SecureChannelState::Failed);
+    (void)run_until(io, [] { return false; },
+                    std::chrono::milliseconds(150));
+    RMT_CHECK(result->first == 4);
 }
 
 void test_missing_identity_rejected(asio::io_context& io) {
@@ -982,7 +1472,14 @@ int main() {
                                     remote_e_identity);
     test_active_write_close_deadline(io, remote_m_identity,
                                      remote_e_identity);
+    test_active_write_drains_before_half_close(
+        io, remote_m_identity, remote_e_identity);
     test_peer_close_notify(io, remote_m_identity, remote_e_identity);
+    test_half_close_deadline(io, remote_m_identity, remote_e_identity);
+    test_close_notify_trailing_ciphertext_rejected(
+        io, remote_m_identity, remote_e_identity);
+    test_simultaneous_half_close_without_reads(
+        io, remote_m_identity, remote_e_identity);
     test_missing_identity_rejected(io);
     test_timeout_and_cancel(io, remote_m_identity);
 

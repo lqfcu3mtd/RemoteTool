@@ -4,10 +4,11 @@ RemoteTool 是面向 Windows x64 的远程维护隧道项目。目标产品由 R
 RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，为已经配对且由 RemoteE
 授权的 TCP 目标提供端到端保护。
 
-> **当前仓库还不是安全发布版本。** 阶段 C 已增加 Schannel TLS 1.2 SecureChannel 窄样机，
-> 但尚未接入真实 FRP Relay、长期密钥配对或目标策略；现有 `remote_tool` / `agent_windows`
-> 数据链路仍是 Legacy 明文 TCP。它只能在受信任网络中用于开发和迁移对照，不得部署到公网
-> 或描述为生产可用。当前事实以
+> **当前仓库还不是安全发布版本。** 阶段 D 已增加严格 FRP 配置/Store/Admin/进程边界和
+> RemoteM/RemoteE SecureChannel 网关等价数据面，但本机缺少可执行的完整 FRP/证书前提，
+> 真实 STCP 纵向运行仍是 `NOT RUN`；长期密钥配对、Relay grant 和目标策略也尚未完成。
+> 现有 `remote_tool` / `agent_windows` 仍是 Legacy 明文 TCP，只能在受信任网络用于迁移对照，
+> 不得部署到公网或描述为生产可用。当前事实以
 > [STATUS.md](STATUS.md) 为准。
 
 ## 当前工作线
@@ -16,11 +17,12 @@ RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，�
 |---|---|
 | Legacy 两端原型 | TCP 转发、GUI 和 Loopback 测试可用；安全发布不合格 |
 | FRP Runtime 基础 | 原计划 Tasks 1～6 已实现；Tasks 7～12 已暂停并等待重排 |
-| FRP 三端产品 V2 | 阶段 B 发布护栏和阶段 C SecureChannel 窄样机已实现；真实 Relay 纵向样机尚未实现 |
+| FRP 三端产品 V2 | 阶段 B/C 已提交；阶段 D 本机代码、等价自动化和 30 分钟本地稳定性门禁已完成，真实 FRP STCP 运行受环境阻断 |
 
 Legacy 误发布已经被阻断，构建树也已隔离；新安全通道只保留 Schannel/SSPI + CNG 的
-TLS 1.2 实现。下一阶段是真实 FRP STCP Relay 与 M/E 端到端安全网关纵向样机。
-不会先为单 EXE、Auto 路由或正式签名采购增加依赖。
+TLS 1.2 实现。阶段 D 的网关不会让 FRP 直接连接目标，也没有明文或弱协议 fallback；
+下一阶段是长期身份、M/E 与 M/S 配对、独立控制协议和 Relay grant。不会实施 Auto，也不会
+先为单 EXE 或正式签名采购增加依赖。
 
 ## 必读文档
 
@@ -32,7 +34,8 @@ TLS 1.2 实现。下一阶段是真实 FRP STCP Relay 与 M/E 端到端安全网
 4. [docs/README.md](docs/README.md)：当前规范与 Legacy 参考文档索引。
 5. [SecureChannel 规格](docs/SECURE_CHANNEL_SPEC.md)：阶段 C 的 TLS、固定公钥、数字比较和
    异步生命周期基线。
-6. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
+6. [FRP Relay 规格](docs/FRP_RELAY_SPEC.md)：阶段 D 的 STCP、配置、管理面、网关和进程边界。
+7. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
 
 ## 仓库结构
 
@@ -86,14 +89,18 @@ cmake --build --preset dev-mingw-insecure-dev
 `INSECURE-DEV` / `PLAINTEXT` 警告。`RMT_INSECURE_DEV=ON` 与非 Debug 配置组合会在 CMake
 配置阶段失败。
 
-影响控制连接、Session、映射或转发时，再运行：
+Legacy 回归需要时再运行：
 
 ```powershell
 python tools\smoke_e2e.py
 ```
 
-该脚本验证的是当前 Legacy Loopback 数据路径，不能证明 FRP 三端产品、安全配对或正式发布
-已经完成。`multi_session_test` 当前在 CTest 中禁用，不计入通过数量。
+该脚本只验证 Legacy Loopback。新的 `secure_channel_loopback_test`、
+`relay_secure_gateway_test` 与环境驱动的真实 FRP E2E 分别验证安全字节流、等价网关数据面和
+真实 STCP；缺少 FRP/证书时真实 E2E 必须 Skip/`NOT RUN`，不能由等价测试替代。
+阶段 D 已对本地等价数据面执行 30 分钟混合稳定性循环；完整三角色产品加真实 FRP 的发布级
+30 分钟门禁仍须在阶段 H 和具备外部前提的机器重新执行。
+`multi_session_test` 当前在 CTest 中禁用，不计入通过数量。
 
 ## Legacy 开发使用范围
 

@@ -59,7 +59,12 @@ Open，不代表已经完成长期配对。
 
 状态机为：
 
-`Created -> Handshaking -> PairingPending|Open -> Closing -> Closed`
+```text
+Created -> Handshaking -> PairingPending|Open
+Open -> ShuttingDownSend -> SendClosed -> Closed
+Open -> ReceiveClosed -> ShuttingDownSend -> Closed
+Open|SendClosed|ReceiveClosed -> Closing -> Closed
+```
 
 任何安全、协议、超时、取消或 I/O 失败进入 `Failed`，清理后不得复用。要求：
 
@@ -67,15 +72,21 @@ Open，不代表已经完成长期配对。
   `CtxtHandle` 不得并发调用。
 - 异步回调持有共享内部状态，不捕获可能失效的裸 `this`；禁止 detached thread。
 - 正确处理 `SEC_E_INCOMPLETE_MESSAGE`、`SECBUFFER_EXTRA` 和
-  `SEC_I_CONTINUE_NEEDED`；`SEC_I_RENEGOTIATE` 为协议错误。
+  `SEC_I_CONTINUE_NEEDED`；`SEC_I_RENEGOTIATE` 为协议错误，`close_notify` 后仍带有
+  `SECBUFFER_EXTRA` 也必须拒绝，不能把尾随密文静默丢弃成正常关闭。
 - 握手密文、待解密密文、明文和写队列都有硬上限。超限默认拒绝，不能用无限缓存或重试
   掩盖。
 - 握手有界超时；`cancel()` 取消 timer 与 socket 操作、关闭 socket，并保证每个待完成回调
   至多调用一次。
 - 正常关闭使用 `ApplyControlToken(SCHANNEL_SHUTDOWN)` 生成 `close_notify`，有界发送后
-  停止写端。取消和超时可以直接关闭 socket，但不能回退明文。
-- `Created`、`Handshaking`、`PairingPending`、`Closing`、`Closed`、`Failed` 均拒绝业务
-  `read` / `write`；只有 `Open` 允许。
+  停止写端。`async_shutdown_send` 必须先排空已经接受的写入，再发送 `close_notify` 和关闭 TCP
+  写侧，同时保留 TLS 读侧，直到对端也发送 `close_notify` 或总关闭期限到期。取消和超时可以
+  直接关闭 socket，但不能回退明文。
+- 保留读侧不等于后台无限排空。只有调用方提交 `async_read_some` 后才读取和解密后续记录，
+  从而把本地消费者背压一直传递到 TCP；调用方停止读取时，关闭总期限最终以失败结束该连接。
+  网关在本地写入完成后必须继续提交读取，才能观察业务响应及对端 `close_notify`。
+- `Open` 允许读写；`ShuttingDownSend` / `SendClosed` 只允许继续读取；`ReceiveClosed` 只允许
+  完成写侧并将后续读取报告为 `PeerClosed`。其他状态均拒绝业务读写。
 
 ## 5. 稳定错误与日志
 

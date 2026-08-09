@@ -884,6 +884,13 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
                 handler(error);
             }
         }
+        while (!shutdown_send_handlers_.empty()) {
+            auto handler = std::move(shutdown_send_handlers_.front());
+            shutdown_send_handlers_.pop_front();
+            if (handler) {
+                handler(error);
+            }
+        }
         secure_clear(plaintext_buffer_);
     }
 
@@ -911,6 +918,7 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
     void enqueue_read(std::size_t maximum_bytes, ReadHandler handler);
     void enqueue_write(std::vector<std::uint8_t> plaintext,
                        WriteHandler handler);
+    void begin_shutdown_send(CompletionHandler handler);
     void begin_close(CompletionHandler handler);
     void cancel_channel();
     void pump_reads();
@@ -919,8 +927,25 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
     void decrypt_available();
     void start_close_timer();
     void send_close_notify();
+    void finish_send_shutdown();
+    void observe_peer_close_notify();
     void finish_closed();
     void complete_pending_for_close();
+
+    [[nodiscard]] bool can_read_application_data() const noexcept {
+        const auto state = state_.load();
+        return !peer_close_notify_received_ &&
+               (state == SecureChannelState::Open ||
+                state == SecureChannelState::ShuttingDownSend ||
+                state == SecureChannelState::SendClosed);
+    }
+
+    [[nodiscard]] bool can_write_application_data() const noexcept {
+        const auto state = state_.load();
+        return !send_shutdown_requested_ &&
+               (state == SecureChannelState::Open ||
+                state == SecureChannelState::ReceiveClosed);
+    }
 
     asio::ip::tcp::socket socket_;
     asio::strand<asio::any_io_executor> strand_;
@@ -955,8 +980,13 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
     std::size_t active_plaintext_chunk_ = 0;
 
     std::deque<CompletionHandler> close_handlers_;
+    std::deque<CompletionHandler> shutdown_send_handlers_;
     bool close_timer_started_ = false;
     bool close_notify_started_ = false;
+    bool send_shutdown_requested_ = false;
+    bool local_close_notify_sent_ = false;
+    bool peer_close_notify_received_ = false;
+    bool full_close_requested_ = false;
 };
 
 void SecureChannel::Impl::enqueue_read(std::size_t maximum_bytes,
@@ -967,9 +997,15 @@ void SecureChannel::Impl::enqueue_read(std::size_t maximum_bytes,
         if (!handler) {
             return;
         }
-        if (self->state_.load() != SecureChannelState::Open) {
+        if (self->peer_close_notify_received_) {
+            handler(make_error(SecureChannelErrorCode::PeerClosed,
+                               "TLS peer closed its send side"),
+                    {});
+            return;
+        }
+        if (!self->can_read_application_data()) {
             handler(make_error(SecureChannelErrorCode::InvalidState,
-                               "read requires Open state"),
+                               "read requires an open TLS receive side"),
                     {});
             return;
         }
@@ -994,7 +1030,7 @@ void SecureChannel::Impl::enqueue_read(std::size_t maximum_bytes,
 }
 
 void SecureChannel::Impl::pump_reads() {
-    if (state_.load() != SecureChannelState::Open) {
+    if (!can_read_application_data()) {
         return;
     }
     while (!read_queue_.empty() && !plaintext_buffer_.empty()) {
@@ -1009,7 +1045,7 @@ void SecureChannel::Impl::pump_reads() {
         plaintext_buffer_.erase(plaintext_buffer_.begin(),
                                 plaintext_buffer_.begin() + output_size);
         request.handler(ok_error(), std::move(output));
-        if (state_.load() != SecureChannelState::Open) {
+        if (!can_read_application_data()) {
             return;
         }
     }
@@ -1024,8 +1060,8 @@ void SecureChannel::Impl::pump_reads() {
 }
 
 void SecureChannel::Impl::read_encrypted_bytes() {
-    if (socket_read_active_ ||
-        state_.load() != SecureChannelState::Open || read_queue_.empty()) {
+    if (socket_read_active_ || !can_read_application_data() ||
+        read_queue_.empty()) {
         return;
     }
     socket_read_active_ = true;
@@ -1035,7 +1071,7 @@ void SecureChannel::Impl::read_encrypted_bytes() {
             strand_, [self](const std::error_code& error,
                             std::size_t bytes_read) {
                 self->socket_read_active_ = false;
-                if (self->state_.load() != SecureChannelState::Open) {
+                if (!self->can_read_application_data()) {
                     return;
                 }
                 if (error || bytes_read == 0) {
@@ -1063,8 +1099,8 @@ void SecureChannel::Impl::read_encrypted_bytes() {
 }
 
 void SecureChannel::Impl::decrypt_available() {
-    while (state_.load() == SecureChannelState::Open &&
-           !read_queue_.empty() && !encrypted_buffer_.empty()) {
+    while (can_read_application_data() && !read_queue_.empty() &&
+           !encrypted_buffer_.empty()) {
         SecBuffer buffers[4]{};
         buffers[0].BufferType = SECBUFFER_DATA;
         buffers[0].pvBuffer = encrypted_buffer_.data();
@@ -1091,12 +1127,17 @@ void SecureChannel::Impl::decrypt_available() {
             return;
         }
         if (status == SEC_I_CONTEXT_EXPIRED) {
-            // Stage C exposes an explicit full close only. A production
-            // half-close API must not be inferred from TLS close_notify.
-            state_.store(SecureChannelState::Closing);
-            start_close_timer();
-            complete_pending_for_close();
-            send_close_notify();
+            for (const auto& buffer : buffers) {
+                if (buffer.BufferType == SECBUFFER_EXTRA &&
+                    buffer.cbBuffer != 0) {
+                    fail(make_error(
+                        SecureChannelErrorCode::TlsProtocol,
+                        "TLS ciphertext followed close_notify",
+                        status_code(status)));
+                    return;
+                }
+            }
+            observe_peer_close_notify();
             return;
         }
         if (status != SEC_E_OK) {
@@ -1158,13 +1199,12 @@ void SecureChannel::Impl::decrypt_available() {
             plaintext_buffer_.erase(plaintext_buffer_.begin(),
                                     plaintext_buffer_.begin() + output_size);
             request.handler(ok_error(), std::move(output));
-            if (state_.load() != SecureChannelState::Open) {
+            if (!can_read_application_data()) {
                 return;
             }
         }
     }
-    if (state_.load() == SecureChannelState::Open &&
-        !read_queue_.empty()) {
+    if (can_read_application_data() && !read_queue_.empty()) {
         read_encrypted_bytes();
     }
 }
@@ -1178,10 +1218,10 @@ void SecureChannel::Impl::enqueue_write(
             secure_clear(plaintext);
             return;
         }
-        if (self->state_.load() != SecureChannelState::Open) {
+        if (!self->can_write_application_data()) {
             secure_clear(plaintext);
             handler(make_error(SecureChannelErrorCode::InvalidState,
-                               "write requires Open state"),
+                               "TLS send side is not open"),
                     0);
             return;
         }
@@ -1217,14 +1257,21 @@ void SecureChannel::Impl::pump_writes() {
     if (write_active_) {
         return;
     }
-    if (state_.load() != SecureChannelState::Open) {
-        if (state_.load() == SecureChannelState::Closing) {
+    const auto state = state_.load();
+    const bool may_drain_for_send_shutdown =
+        send_shutdown_requested_ && !full_close_requested_ &&
+        state == SecureChannelState::ShuttingDownSend;
+    if (!can_write_application_data() && !may_drain_for_send_shutdown) {
+        if (state == SecureChannelState::Closing) {
             complete_pending_for_close();
             send_close_notify();
         }
         return;
     }
     if (write_queue_.empty()) {
+        if (may_drain_for_send_shutdown) {
+            send_close_notify();
+        }
         return;
     }
 
@@ -1324,8 +1371,59 @@ void SecureChannel::Impl::pump_writes() {
                     secure_clear(completed.plaintext);
                     completed.handler(ok_error(), completed_size);
                 }
+                if (self->send_shutdown_requested_ &&
+                    self->write_queue_.empty()) {
+                    self->send_close_notify();
+                    return;
+                }
                 self->pump_writes();
             }));
+}
+
+void SecureChannel::Impl::begin_shutdown_send(CompletionHandler handler) {
+    auto self = shared_from_this();
+    asio::post(strand_, [self, handler = std::move(handler)]() mutable {
+        const auto state = self->state_.load();
+        if (state == SecureChannelState::Closed) {
+            if (handler) {
+                handler(ok_error());
+            }
+            return;
+        }
+        if (state == SecureChannelState::Failed ||
+            state == SecureChannelState::Created ||
+            state == SecureChannelState::Handshaking ||
+            state == SecureChannelState::PairingPending ||
+            state == SecureChannelState::Closing) {
+            if (handler) {
+                handler(make_error(
+                    SecureChannelErrorCode::InvalidState,
+                    "send shutdown requires an authenticated channel"));
+            }
+            return;
+        }
+        if (self->local_close_notify_sent_) {
+            if (handler) {
+                handler(ok_error());
+            }
+            return;
+        }
+        if (handler) {
+            self->shutdown_send_handlers_.push_back(std::move(handler));
+        }
+        if (self->send_shutdown_requested_) {
+            return;
+        }
+
+        self->send_shutdown_requested_ = true;
+        self->state_.store(SecureChannelState::ShuttingDownSend);
+        self->start_close_timer();
+        if (!self->write_active_ && self->write_queue_.empty()) {
+            self->send_close_notify();
+            return;
+        }
+        self->pump_writes();
+    });
 }
 
 void SecureChannel::Impl::begin_close(CompletionHandler handler) {
@@ -1352,6 +1450,8 @@ void SecureChannel::Impl::begin_close(CompletionHandler handler) {
             return;
         }
 
+        self->full_close_requested_ = true;
+        self->send_shutdown_requested_ = true;
         self->state_.store(SecureChannelState::Closing);
         self->start_close_timer();
         std::error_code ignored;
@@ -1363,6 +1463,10 @@ void SecureChannel::Impl::begin_close(CompletionHandler handler) {
         }
         self->complete_pending_for_close();
         if (self->write_active_) {
+            return;
+        }
+        if (self->local_close_notify_sent_) {
+            self->finish_closed();
             return;
         }
         if (!self->context_valid_ || state == SecureChannelState::Created ||
@@ -1408,8 +1512,9 @@ void SecureChannel::Impl::start_close_timer() {
     auto self = shared_from_this();
     close_timer_.async_wait(asio::bind_executor(
         strand_, [self](const std::error_code& error) {
-            if (!error && self->state_.load() ==
-                              SecureChannelState::Closing) {
+            const auto state = self->state_.load();
+            if (!error && state != SecureChannelState::Closed &&
+                state != SecureChannelState::Failed) {
                 self->fail(make_error(SecureChannelErrorCode::IoError,
                                       "TLS close timed out"));
             }
@@ -1417,8 +1522,11 @@ void SecureChannel::Impl::start_close_timer() {
 }
 
 void SecureChannel::Impl::send_close_notify() {
+    const auto state = state_.load();
     if (close_notify_started_ || write_active_ ||
-        state_.load() != SecureChannelState::Closing) {
+        (!full_close_requested_ && !send_shutdown_requested_) ||
+        (state != SecureChannelState::Closing &&
+         state != SecureChannelState::ShuttingDownSend)) {
         return;
     }
     close_notify_started_ = true;
@@ -1483,7 +1591,7 @@ void SecureChannel::Impl::send_close_notify() {
         ::FreeContextBuffer(output_buffer.pvBuffer);
     }
     if (close_token.empty()) {
-        finish_closed();
+        finish_send_shutdown();
         return;
     }
 
@@ -1495,8 +1603,9 @@ void SecureChannel::Impl::send_close_notify() {
         socket_, asio::buffer(*token), asio::bind_executor(
             strand_, [self, token](const std::error_code& error,
                                    std::size_t /*bytes_written*/) {
-                if (self->state_.load() !=
-                    SecureChannelState::Closing) {
+                const auto state = self->state_.load();
+                if (state != SecureChannelState::Closing &&
+                    state != SecureChannelState::ShuttingDownSend) {
                     return;
                 }
                 if (error) {
@@ -1506,8 +1615,77 @@ void SecureChannel::Impl::send_close_notify() {
                         static_cast<std::uint32_t>(error.value())));
                     return;
                 }
-                self->finish_closed();
+                self->finish_send_shutdown();
             }));
+}
+
+void SecureChannel::Impl::finish_send_shutdown() {
+    if (local_close_notify_sent_) {
+        return;
+    }
+    local_close_notify_sent_ = true;
+    if (!full_close_requested_) {
+        std::error_code shutdown_error;
+        socket_.shutdown(asio::ip::tcp::socket::shutdown_send,
+                         shutdown_error);
+        if (shutdown_error && shutdown_error != asio::error::not_connected) {
+            fail(make_error(
+                SecureChannelErrorCode::IoError,
+                "TLS send-side socket shutdown failed",
+                static_cast<std::uint32_t>(shutdown_error.value())));
+            return;
+        }
+    }
+
+    while (!shutdown_send_handlers_.empty()) {
+        auto handler = std::move(shutdown_send_handlers_.front());
+        shutdown_send_handlers_.pop_front();
+        if (handler) {
+            handler(ok_error());
+        }
+    }
+    if (full_close_requested_ || peer_close_notify_received_) {
+        finish_closed();
+        return;
+    }
+    state_.store(SecureChannelState::SendClosed);
+    pump_reads();
+}
+
+void SecureChannel::Impl::observe_peer_close_notify() {
+    if (peer_close_notify_received_) {
+        return;
+    }
+    peer_close_notify_received_ = true;
+    encrypted_buffer_.clear();
+    start_close_timer();
+    if (local_close_notify_sent_ || full_close_requested_) {
+        state_.store(SecureChannelState::Closing);
+    } else if (send_shutdown_requested_) {
+        state_.store(SecureChannelState::ShuttingDownSend);
+    } else {
+        state_.store(SecureChannelState::ReceiveClosed);
+    }
+    const auto peer_closed = make_error(
+        SecureChannelErrorCode::PeerClosed,
+        "TLS peer closed its send side");
+    while (!read_queue_.empty()) {
+        auto handler = std::move(read_queue_.front().handler);
+        read_queue_.pop_front();
+        if (handler) {
+            handler(peer_closed, {});
+        }
+    }
+    if (local_close_notify_sent_) {
+        finish_closed();
+        return;
+    }
+    if (full_close_requested_ || send_shutdown_requested_) {
+        if (!write_active_ && write_queue_.empty()) {
+            send_close_notify();
+        }
+        return;
+    }
 }
 
 void SecureChannel::Impl::finish_closed() {
@@ -1578,6 +1756,10 @@ void SecureChannel::async_read_some(std::size_t maximum_bytes,
 void SecureChannel::async_write(std::vector<std::uint8_t> plaintext,
                                 WriteHandler handler) {
     impl_->enqueue_write(std::move(plaintext), std::move(handler));
+}
+
+void SecureChannel::async_shutdown_send(CompletionHandler handler) {
+    impl_->begin_shutdown_send(std::move(handler));
 }
 
 void SecureChannel::async_close(CompletionHandler handler) {

@@ -99,6 +99,31 @@
 - Windows 10（受支持 LTSC/ESU）、Windows 11、Windows Server 2016 的实机互操作、禁用
   套件组策略和独立密码学审查分别记录；没有执行时必须写 `NOT RUN`。
 
+### 2.6 阶段 D FRP Relay 纵向门禁
+
+- 配置 golden 必须证明 frps 只有一个非回环 TCP `bindPort`，Admin/Store/proxy bind 只在
+  回环；frpc 只使用 TCP wire v2，双方 FRP TLS 的证书、私钥、CA、server name 和 token file
+  均必填；KCP、QUIC、vhost、TCP mux、SSH gateway、plugin 和 literal/exec token 不可表达；
+- STCP proxy/visitor Store 请求与固定 v0.69.1 响应使用 typed 严格模型；未知字段、名称不匹配、
+  非回环地址、端口越界、空 allowUsers、disabled mutation、错 user/secret、非 STCP、JSON
+  深度/节点超限和失败后状态不一致均拒绝；
+- Admin 只连接字面 `127.0.0.1`，固定 endpoint allowlist、Basic Auth、header/body 上限和总超时；
+  覆盖 401/404/409/500、半包、截断、重复/冲突长度、重定向和 mutation 后 GET/list 对账；
+- 进程先执行 manifest/哈希/PE/版本验证和 FRP `verify --strict_config=true`，随后才启动；覆盖
+  verify 失败、异常退出、输出上限/秘密扫描、取消、有序 frpc stop、frps 连接未归零拒绝停止、
+  Job 兜底终止和重启；config 以及每角色 CA/cert/key/token 四个 immutable input 必须在 verifier
+  前锁定，拒 reparse、hardlink alias 和 verify→runtime 替换；
+- M/E 网关逐连接执行阶段 C SecureChannel、双方 SPKI pin、mapping ID、generation、连接上限和
+  E 侧静态 numeric 目标；成功 ACK 前不转发用户数据，任何拒绝都不得连接目标或泄露目标；
+  最大连接数 128，managed-buffer 预算必须包含 SecureChannel 队列、relay/in-flight record 和
+  预认证 allowance，不能只按 relay chunk 估算；
+- 网关等价数据面覆盖 1 B、16 KiB、64 KiB、100 MiB、双向 SHA-256、慢消费者、半关闭、断连、
+  超时、取消、并发关闭和 M/E 重启。真实 FRP harness 必须把同一 visitor 字节流替换进网关；
+  缺少可执行 FRP/测试证书/抓包权限时只能标为 CTest Skip 和 `NOT RUN`，不能计入通过；
+- 真实 STCP 成功后扫描 RemoteS stdout、状态、Store 和抓包；不得出现业务 sentinel、目标地址/
+  端口、映射显示名、申请理由或白名单。固定上游必然暴露 hostname、OS、arch、FRP version、
+  STCP secret 和流量时序，该已知元数据不得被误报为隐藏。
+
 > 下方第 3～15 节是 Legacy RMT/1 的详细回归清单。行为仍存在时继续测试；被新数据面取代
 > 后不得用这些测试推导 FRP V2 已通过。
 
