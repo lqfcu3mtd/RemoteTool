@@ -4,9 +4,10 @@ RemoteTool 是面向 Windows x64 的远程维护隧道项目。目标产品由 R
 RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，为已经配对且由 RemoteE
 授权的 TCP 目标提供端到端保护。
 
-> **当前仓库还不是安全发布版本。** 现有 `remote_tool` / `agent_windows` 数据链路仍是
-> Legacy 明文 TCP：server-side TLS、真实密钥配对和目标策略执行尚未完成。它只能在受信任
-> 网络中用于开发和迁移对照，不得部署到公网或描述为生产可用。当前事实以
+> **当前仓库还不是安全发布版本。** 阶段 C 已增加 Schannel TLS 1.2 SecureChannel 窄样机，
+> 但尚未接入真实 FRP Relay、长期密钥配对或目标策略；现有 `remote_tool` / `agent_windows`
+> 数据链路仍是 Legacy 明文 TCP。它只能在受信任网络中用于开发和迁移对照，不得部署到公网
+> 或描述为生产可用。当前事实以
 > [STATUS.md](STATUS.md) 为准。
 
 ## 当前工作线
@@ -15,9 +16,10 @@ RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，�
 |---|---|
 | Legacy 两端原型 | TCP 转发、GUI 和 Loopback 测试可用；安全发布不合格 |
 | FRP Runtime 基础 | 原计划 Tasks 1～6 已实现；Tasks 7～12 已暂停并等待重排 |
-| FRP 三端产品 V2 | 阶段 B 发布护栏已实现；SecureChannel 和真实 Relay 纵向样机尚未实现 |
+| FRP 三端产品 V2 | 阶段 B 发布护栏和阶段 C SecureChannel 窄样机已实现；真实 Relay 纵向样机尚未实现 |
 
-Legacy 误发布已经被阻断，构建树也已隔离；下一阶段是安全通道选型和真实 FRP Relay 纵向样机。
+Legacy 误发布已经被阻断，构建树也已隔离；新安全通道只保留 Schannel/SSPI + CNG 的
+TLS 1.2 实现。下一阶段是真实 FRP STCP Relay 与 M/E 端到端安全网关纵向样机。
 不会先为单 EXE、Auto 路由或正式签名采购增加依赖。
 
 ## 必读文档
@@ -28,7 +30,9 @@ Legacy 误发布已经被阻断，构建树也已隔离；下一阶段是安全�
 3. [安全 FRP 产品路线图](docs/superpowers/plans/2026-08-09-secure-frp-product-roadmap.md)：
    后续阶段顺序、失败行为和验收门禁。
 4. [docs/README.md](docs/README.md)：当前规范与 Legacy 参考文档索引。
-5. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
+5. [SecureChannel 规格](docs/SECURE_CHANNEL_SPEC.md)：阶段 C 的 TLS、固定公钥、数字比较和
+   异步生命周期基线。
+6. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
 
 ## 仓库结构
 

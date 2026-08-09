@@ -5,7 +5,9 @@
 > `SESSION_DATA` 承载业务流，也不会扩展现有 mbedTLS 2.28 PSK 作为新安全层；它使用独立的
 > 控制协议和 M/E 端到端安全网关。新边界见
 > [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)
-> 第 7～8 节；具体新线格式须等 `SecureChannel` 选型后另行冻结。
+> 第 7～8 节；安全字节流已由 [SecureChannel 规格](SECURE_CHANNEL_SPEC.md) 冻结为
+> Schannel TLS 1.2 + ECDSA P-256 mTLS/SPKI pin。阶段 E 的独立控制线格式仍未冻结，不能把
+> 下文 RMT/1 消息复用于新产品。
 
 版本：1.0  
 协议代号：RMT/1  

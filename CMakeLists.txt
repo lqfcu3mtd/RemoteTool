@@ -112,6 +112,9 @@ add_library(rmt_core STATIC
     src/frp/product_state_store.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
+    src/security/pairing_transcript.cpp
+    src/security/windows_tls_identity.cpp
+    src/security/schannel_secure_channel.cpp
     src/protocol/messages.cpp
     src/tunnel/connection.cpp
     src/tunnel/agent_connection.cpp
@@ -138,7 +141,8 @@ target_include_directories(rmt_core
 )
 
 target_link_libraries(rmt_core PUBLIC
-    ws2_32 mswsock crypt32 bcrypt advapi32 shell32 ole32 uuid mbedtls)
+    ws2_32 mswsock secur32 crypt32 bcrypt ncrypt advapi32 shell32 ole32 uuid
+    mbedtls)
 
 # --- 测试 ---
 enable_testing()
@@ -272,6 +276,15 @@ add_executable(target_whitelist_test tests/unit/target_whitelist_test.cpp)
 target_link_libraries(target_whitelist_test PRIVATE rmt_core)
 add_test(NAME target_whitelist_test COMMAND target_whitelist_test)
 
+add_executable(pairing_transcript_test tests/unit/pairing_transcript_test.cpp)
+target_link_libraries(pairing_transcript_test PRIVATE rmt_core)
+add_test(NAME pairing_transcript_test COMMAND pairing_transcript_test)
+
+add_executable(windows_tls_identity_test
+    tests/unit/windows_tls_identity_test.cpp)
+target_link_libraries(windows_tls_identity_test PRIVATE rmt_core)
+add_test(NAME windows_tls_identity_test COMMAND windows_tls_identity_test)
+
 # secret_store_test
 add_executable(secret_store_test tests/unit/secret_store_test.cpp)
 target_link_libraries(secret_store_test PRIVATE rmt_core)
@@ -306,6 +319,13 @@ add_test(NAME device_manager_test COMMAND device_manager_test)
 add_executable(hello_heartbeat_test tests/integration/hello_heartbeat_test.cpp)
 target_link_libraries(hello_heartbeat_test PRIVATE rmt_core)
 add_test(NAME hello_heartbeat_test COMMAND hello_heartbeat_test)
+
+# Stage C: Schannel mTLS + pin/exporter/data/lifecycle loopback.
+add_executable(secure_channel_loopback_test
+    tests/integration/secure_channel_loopback_test.cpp)
+target_link_libraries(secure_channel_loopback_test PRIVATE rmt_core)
+add_test(NAME secure_channel_loopback_test COMMAND secure_channel_loopback_test)
+set_tests_properties(secure_channel_loopback_test PROPERTIES TIMEOUT 30)
 
 # multi_session_test (Phase 3: 3 concurrent echo, WIP - async chain hang)
 add_executable(multi_session_test tests/integration/multi_session_test.cpp)

@@ -84,6 +84,21 @@
   `dist` 的任何内容；测试使用二进制哨兵和嵌套文件逐字节比较；
 - CMake 预设记录并检查预期编译器，MSVC、MinGW、FRP 和 Release 缓存不得复用。
 
+### 2.5 阶段 C SecureChannel 门禁
+
+- Windows Schannel/CNG 是新产品唯一安全栈；构建和依赖检查不得把 Legacy mbedTLS PSK
+  接到新 SecureChannel；
+- MSVC 与 MinGW 均编译 ECDSA P-256 身份、TLS 1.2 mTLS、SPKI pin 和 RFC 5705 exporter
+  路径；双方固定 pin 成功，错误 pin 默认拒绝；
+- 握手后只接受 ECDHE-ECDSA + AES-128/256-GCM；TLS 1.0/1.1、TLS 1.3 统一基线、RSA
+  key exchange、CBC、重协商、无客户端证书和明文 fallback 均拒绝；
+- 首次配对握手后保持 `PairingPending`，业务读写在本地确认前拒绝；相同规范化 transcript
+  导出相同六位数字，session、角色 pin 或 nonce 任一变化都会改变比较结果；
+- Loopback 覆盖双向加密流、分片、超过单条 TLS record 的数据、错误 pin、超时、取消、
+  concurrent shutdown、close_notify、队列/输入上限与回调至多一次；
+- Windows 10（受支持 LTSC/ESU）、Windows 11、Windows Server 2016 的实机互操作、禁用
+  套件组策略和独立密码学审查分别记录；没有执行时必须写 `NOT RUN`。
+
 > 下方第 3～15 节是 Legacy RMT/1 的详细回归清单。行为仍存在时继续测试；被新数据面取代
 > 后不得用这些测试推导 FRP V2 已通过。
 

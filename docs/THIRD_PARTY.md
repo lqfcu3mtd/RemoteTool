@@ -1,5 +1,15 @@
 # 第三方软件声明
 
+## Windows 系统安全组件（非捆绑第三方依赖）
+
+阶段 C 的新产品 `SecureChannel` 使用 Windows 随系统提供并维护的 Schannel/SSPI 与
+CNG/CryptoAPI，链接 `Secur32`、`Crypt32`、`Ncrypt`、`Bcrypt` 和 `Ws2_32`。这些组件不从
+仓库构建、不静态嵌入发行物，也不增加第三方许可证文件；安全修复依赖目标 Windows SKU 的
+servicing 状态。
+
+新安全层不扩展下文固定的 Legacy mbedTLS 2.28，也不引入 Noise。统一兼容基线、协议与套件
+限制见 [SecureChannel 规格](SECURE_CHANNEL_SPEC.md)。
+
 ## FRP
 
 RemoteTool 的 FRP Runtime 基础使用以下固定上游版本：
