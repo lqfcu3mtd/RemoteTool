@@ -3,8 +3,13 @@
 // with static CRT).
 #ifdef _WIN32
 #include "gui/main_window.h"
+#include "insecure_dev_startup.h"
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    if (!rmt::insecure_dev::require_startup_acknowledgement(
+            L"RemoteTool insecure-dev")) {
+        return ERROR_ACCESS_DENIED;
+    }
     rmt::gui::MainWindow app;
     return app.run();
 }

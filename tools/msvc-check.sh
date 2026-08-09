@@ -26,7 +26,8 @@ export INCLUDE="$MSVC/include;$SDK_BASE/Include/$SDK_VER/ucrt;$SDK_BASE/Include/
 export LIB="$MSVC/lib/x64;$SDK_BASE/Lib/$SDK_VER/ucrt/x64;$SDK_BASE/Lib/$SDK_VER/um/x64"
 
 cd "$(dirname "$0")/.."
-mkdir -p build-msvc
+BUILD_DIR="build/quick/msvc-core"
+mkdir -p "$BUILD_DIR"
 
 echo "=== MSVC 生产构建验证 ==="
 echo "  cl.exe    : $CL"
@@ -39,12 +40,12 @@ echo "[1] 编译 frame_test (MSVC x64, /O2)"
   /D_CRT_SECURE_NO_WARNINGS \
   /I include \
   src/protocol/frame.cpp tests/unit/frame_test.cpp \
-  /Fe:build-msvc/frame_test.exe \
-  /Fo:build-msvc/ 2>&1
+  /Fe:"$BUILD_DIR/frame_test.exe" \
+  /Fo:"$BUILD_DIR/" 2>&1
 echo
 
 echo "[2] 运行 frame_test (MSVC 构建)"
-./build-msvc/frame_test.exe
+"$BUILD_DIR/frame_test.exe"
 echo
 
 echo "=== MSVC 验证完成 ==="

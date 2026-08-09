@@ -27,7 +27,7 @@ BEGIN
     END
     POPUP "&Help"
     BEGIN
-        MENUITEM "&About RemoteTool...",      IDM_HELP_ABOUT
+        MENUITEM "&About INSECURE-DEV...",    IDM_HELP_ABOUT
     END
 END
 
@@ -62,12 +62,12 @@ BEGIN
 END
 
 IDD_ABOUT_DIALOG DIALOGEX 0, 0, 320, 160
-CAPTION "About RemoteTool"
+CAPTION "About RemoteTool INSECURE-DEV"
 FONT 9, "Segoe UI"
 BEGIN
     ICON         IDI_APPICON,     -1,  16, 16, 32, 32, SS_ICON
-    LTEXT        "RemoteTool",    -1,  60, 18, 200, 18, SS_LEFT
-    LTEXT        "Lightweight reverse tunnel for remote maintenance", -1,
+    LTEXT        "RemoteTool INSECURE-DEV", -1, 60, 18, 220, 18, SS_LEFT
+    LTEXT        "PLAINTEXT Legacy tunnel - isolated development only", -1,
                  60, 36, 240, 30
     LTEXT        "Version 0.1.2",  -1,  60, 70, 200, 14
     LTEXT        "(c) 2026",       -1,  60, 86, 200, 14

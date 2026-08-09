@@ -5,6 +5,8 @@
 > 新开发以 [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)
 > 和 [新版路线图](superpowers/plans/2026-08-09-secure-frp-product-roadmap.md) 为准；冲突处由
 > V2 取代。本文中的“加密”“发布”和“完成”表述不代表当前 Legacy 实现已经安全发布。
+> 当前默认和 Release 构建不生成本文的两个程序；它们只以名称含 `insecure-dev` 的显式
+> Debug 构建保留用于隔离回归，正式发布入口在阶段 H 门禁完成前拒绝输出。
 
 版本：V1.0  
 状态：需求确认稿  

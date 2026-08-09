@@ -73,7 +73,13 @@ std::string read_valid_manifest() {
 
     std::ostringstream contents;
     contents << input.rdbuf();
-    return contents.str();
+    std::string text = contents.str();
+    std::size_t position = 0;
+    while ((position = text.find("\r\n", position)) != std::string::npos) {
+        text.replace(position, 2, "\n");
+        ++position;
+    }
+    return text;
 }
 
 std::string manifest_with_files(std::string_view files,

@@ -33,7 +33,11 @@ RMT/1不解析SSH、HTTP或其他上层协议，所有业务数据均作为不�
 - 禁止使用UDP；
 - 禁止在最终发布版中自动降级为明文TCP。
 
-Phase 1～3允许通过编译选项生成仅供本机或隔离局域网测试的明文构建。明文构建文件名必须包含 `insecure-dev`，且Release发布流程必须拒绝打包该构建。
+Legacy 明文程序默认不生成。仅允许使用 Debug 配置和显式 `RMT_INSECURE_DEV=ON`（对应
+`*-insecure-dev` 预设）生成本机或隔离局域网测试程序；文件名、窗口和说明必须包含
+`insecure-dev` / `PLAINTEXT`。每次启动还必须传入精确命令行确认
+`--i-understand-this-is-insecure-dev`。Release 配置与正式发布入口均拒绝该程序，不提供
+其他开关、环境变量或协议 fallback。
 
 ## 3. 整数与字符串编码
 

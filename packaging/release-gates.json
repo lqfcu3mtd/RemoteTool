@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "product": "RemoteTool",
+  "formal_release_enabled": false,
+  "gates": {
+    "secure_channel": false,
+    "relay_gateway": false,
+    "identity_and_authorization": false,
+    "windows_service_boundary": false,
+    "three_role_single_exe": false,
+    "windows_compatibility_matrix": false,
+    "stability_30_minutes": false,
+    "authenticode": false
+  }
+}

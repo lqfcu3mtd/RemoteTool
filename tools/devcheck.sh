@@ -32,13 +32,14 @@ echo "Using toolchain: $MINGW_ROOT"
 g++ --version | head -1
 
 # --- compile + run frame unit test --------------------------------------
-mkdir -p build
+BUILD_DIR="build/quick/mingw-core"
+mkdir -p "$BUILD_DIR"
 g++ -std=c++17 -Wall -Wextra -O0 -g \
   src/protocol/frame.cpp \
   tests/unit/frame_test.cpp \
   -I include \
-  -o build/frame_test
+  -o "$BUILD_DIR/frame_test"
 
 echo "--- running frame_test ---"
-./build/frame_test
+"$BUILD_DIR/frame_test"
 echo "frame_test exit: $?"

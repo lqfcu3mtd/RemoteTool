@@ -65,7 +65,8 @@ namespace {
     constexpr int kSessH     = 116;
     constexpr int kBtnRowH   = 36;
 
-    constexpr wchar_t kAppTitle[] = L"RemoteTool v0.1.1 — Reverse Tunnel Server";
+    constexpr wchar_t kAppTitle[] =
+        L"RemoteTool INSECURE-DEV v0.1.1 — PLAINTEXT Legacy Tunnel";
 
     // 8-digit random pair code (Phase 4 stub; Phase 5+ wires the real
     // PSK/pairing flow).
@@ -254,17 +255,18 @@ LRESULT MainWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
                 case IDM_HELP_ABOUT: {
                     HICON h = LoadIcon(GetModuleHandle(nullptr),
                                        MAKEINTRESOURCE(IDI_APPICON));
-                    std::wstring about = L"RemoteTool v0.1.1\n\n"
-                        L"Lightweight reverse tunnel for remote maintenance.\n\n"
-                        L"Server GUI: device pairing, port mappings and live\n"
-                        L"session monitoring. TLS-PSK client path complete;\n"
-                        L"server-side TLS is scheduled for a later phase.";
+                    std::wstring about =
+                        L"RemoteTool INSECURE-DEV v0.1.1\n\n"
+                        L"Legacy plaintext reverse-tunnel prototype.\n\n"
+                        L"This binary is restricted to isolated development\n"
+                        L"networks and must never be published or deployed\n"
+                        L"on an untrusted network.";
                     MSGBOXPARAMS mp = {};
                     mp.cbSize = sizeof(mp);
                     mp.hwndOwner = hwnd_;
                     mp.hInstance = GetModuleHandle(nullptr);
                     mp.lpszText = about.c_str();
-                    mp.lpszCaption = L"About RemoteTool";
+                    mp.lpszCaption = L"About RemoteTool INSECURE-DEV";
                     mp.dwStyle = MB_USERICON | MB_OK;
                     if (h) mp.lpszIcon = MAKEINTRESOURCE(IDI_APPICON);
                     MessageBoxIndirect(&mp);
@@ -485,11 +487,11 @@ void MainWindow::on_create() {
     const int W = rc.right - rc.left;
 
     // ---- Header band ----
-    static_title_ = CreateWindowEx(0, L"STATIC", L"RemoteTool",
+    static_title_ = CreateWindowEx(0, L"STATIC", L"RemoteTool · INSECURE-DEV",
         WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 10, 10,
         hwnd_, nullptr, hi, nullptr);
     static_subtitle_ = CreateWindowEx(0, L"STATIC",
-        (L"Reverse tunnel server  ·  Listening on " +
+        (L"PLAINTEXT LEGACY tunnel  ·  Listening on " +
          widen(rt_config_.bind_host) + L":" +
          std::to_wstring(rt_config_.agent_port)).c_str(),
         WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 10, 10,

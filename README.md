@@ -15,9 +15,9 @@ RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，�
 |---|---|
 | Legacy 两端原型 | TCP 转发、GUI 和 Loopback 测试可用；安全发布不合格 |
 | FRP Runtime 基础 | 原计划 Tasks 1～6 已实现；Tasks 7～12 已暂停并等待重排 |
-| FRP 三端产品 V2 | 架构与路线已确认；SecureChannel 和真实 Relay 纵向样机尚未实现 |
+| FRP 三端产品 V2 | 阶段 B 发布护栏已实现；SecureChannel 和真实 Relay 纵向样机尚未实现 |
 
-后续先阻断 Legacy 误发布并隔离构建树，再做安全通道选型和真实 FRP Relay 纵向样机。
+Legacy 误发布已经被阻断，构建树也已隔离；下一阶段是安全通道选型和真实 FRP Relay 纵向样机。
 不会先为单 EXE、Auto 路由或正式签名采购增加依赖。
 
 ## 必读文档
@@ -44,8 +44,9 @@ third_party/         固定版本第三方代码
 docs/                当前规范、历史规范和实施记录
 ```
 
-当前代码仍生成两个 Legacy Win32 GUI 程序 `remote_tool`、`agent_windows` 和共享静态库
-`rmt_core`。RemoteM、RemoteS、RemoteE 是目标产品角色，不代表三个产品程序已经完成。
+默认构建只生成共享静态库 `rmt_core` 和测试，不生成 Legacy GUI。只有显式的 Debug
+`insecure-dev` 预设才生成旧 Win32 GUI。RemoteM、RemoteS、RemoteE 是目标产品角色，
+不代表三个产品程序已经完成。
 
 ## 开发构建与验证
 
@@ -65,8 +66,21 @@ cmake --build --preset dev-mingw
 ctest --preset dev-mingw --output-on-failure
 ```
 
-当前两个预设仍共用 `build/`。在阶段 B 完成构建树隔离前，不要在另一编译器的现有 CMake
-缓存上直接切换工具链；需要验证两种工具链时使用彼此独立的干净构建树或工作区。
+预设使用独立缓存：MSVC Debug 为 `build/msvc/x64-debug`，MinGW Debug 为
+`build/mingw/x64-debug`，Release 为 `build/release/<toolchain>`；FRP 仍固定输出到
+`build/frp/windows-amd64`。预设同时校验编译器类型，检测到工具链错配时配置失败。
+
+Legacy 仅允许在隔离开发网络显式构建：
+
+```powershell
+cmake --preset dev-mingw-insecure-dev
+cmake --build --preset dev-mingw-insecure-dev
+```
+
+只会生成 `remote_tool-insecure-dev.exe` 和 `agent_windows-insecure-dev.exe`。两者启动时还必须
+传入精确参数 `--i-understand-this-is-insecure-dev`；文件名、窗口标题和 About 均持续显示
+`INSECURE-DEV` / `PLAINTEXT` 警告。`RMT_INSECURE_DEV=ON` 与非 Debug 配置组合会在 CMake
+配置阶段失败。
 
 影响控制连接、Session、映射或转发时，再运行：
 
@@ -79,7 +93,7 @@ python tools\smoke_e2e.py
 
 ## Legacy 开发使用范围
 
-当前 `remote_tool.exe` 和 `agent_windows.exe` 只保留用于：
+Legacy `remote_tool-insecure-dev.exe` 和 `agent_windows-insecure-dev.exe` 只保留用于：
 
 - 受信任回环或隔离局域网中的功能回归；
 - 与新 FRP 数据面比较 SSH、HTTP、SCP、半关闭和并发行为；
@@ -90,8 +104,10 @@ python tools\smoke_e2e.py
 
 ## 发布状态
 
-`tools/build-release.sh` 当前仍会生成 Legacy 明文产物。它是需要在路线图阶段 B 修正的历史
-脚本，**现在不得作为正式发布流程使用**，其输出也不代表安全发行包。
+`tools/build-release.sh`、`tools/build-release.ps1` 和底层 `tools/build_release.py` 是当前正式
+发布入口，但在安全三角色、兼容矩阵、30 分钟稳定性与 Authenticode 等门禁完成前必定返回
+非零。拒绝发生在读取或修改 `dist` 之前；阶段 B 负向测试会保留并逐字节核对已有目录。
+当前没有正式发布包。
 
 开发、调试和内部测试可以不签名或使用测试证书。首个正式对外版本必须同时满足三角色单
 EXE、Legacy 入口移除、端到端安全与授权、Windows 实机矩阵、30 分钟混合稳定性测试、

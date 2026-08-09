@@ -17,7 +17,8 @@ constexpr int kWindowH = 460;
 constexpr int kMinW    = 440;
 constexpr int kMinH    = 400;
 
-constexpr wchar_t kAppTitle[] = L"RemoteTool Agent v0.1.1";
+constexpr wchar_t kAppTitle[] =
+    L"RemoteTool Agent INSECURE-DEV v0.1.1 — PLAINTEXT";
 
 // UTF-8 → UTF-16 (config values come from JSON, i.e. UTF-8).
 std::wstring widen(const std::string& s) {
@@ -378,10 +379,12 @@ LRESULT AgentWindow::handle_ctl_color_static(HDC hdc, HWND control) {
 void AgentWindow::on_create() {
     auto hi = GetModuleHandle(nullptr);
 
-    static_title_ = CreateWindowEx(0, L"STATIC", L"RemoteTool Agent",
+    static_title_ = CreateWindowEx(0, L"STATIC",
+        L"RemoteTool Agent · INSECURE-DEV",
         WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 10, 10,
         hwnd_, nullptr, hi, nullptr);
-    static_subtitle_ = CreateWindowEx(0, L"STATIC", L"Reverse tunnel client",
+    static_subtitle_ = CreateWindowEx(0, L"STATIC",
+        L"PLAINTEXT Legacy tunnel client",
         WS_CHILD | WS_VISIBLE | SS_LEFT, 0, 0, 10, 10,
         hwnd_, nullptr, hi, nullptr);
     lbl_state_big_ = CreateWindowEx(0, L"STATIC", L"\x25CF  Offline",
@@ -553,15 +556,16 @@ void AgentWindow::on_reconnect() {
 }
 
 void AgentWindow::on_about() {
-    std::wstring text = L"RemoteTool Agent v0.1.1\n\n"
-        L"Reverse tunnel client.\n\n"
+    std::wstring text = L"RemoteTool Agent INSECURE-DEV v0.1.1\n\n"
+        L"Legacy plaintext reverse-tunnel prototype.\n"
+        L"Use only on an isolated development network.\n\n"
         L"Config: agent.json (in the same directory as the .exe).";
     MSGBOXPARAMS mp = {};
     mp.cbSize = sizeof(mp);
     mp.hwndOwner = hwnd_;
     mp.hInstance = GetModuleHandle(nullptr);
     mp.lpszText = text.c_str();
-    mp.lpszCaption = L"About Agent";
+    mp.lpszCaption = L"About Agent INSECURE-DEV";
     mp.dwStyle = MB_USERICON | MB_OK;
     mp.lpszIcon = MAKEINTRESOURCE(IDI_APPICON);
     MessageBoxIndirect(&mp);

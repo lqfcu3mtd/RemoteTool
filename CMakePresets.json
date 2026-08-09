@@ -1,5 +1,5 @@
 {
-    "version": 3,
+    "version": 6,
     "cmakeMinimumRequired": {
         "major": 3,
         "minor": 24,
@@ -9,23 +9,81 @@
         {
             "name": "windows-x64-debug",
             "displayName": "MSVC x64 Debug (Ninja)",
-            "description": "生产构建：MSVC + Ninja。在 VS2022 开发者命令行运行，或用 tools/msvc-cmake.sh",
+            "description": "MSVC Debug core/tests. Legacy executables are disabled.",
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build",
+            "binaryDir": "${sourceDir}/build/msvc/x64-debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_C_COMPILER": "cl.exe",
+                "CMAKE_CXX_COMPILER": "cl.exe",
+                "RMT_EXPECTED_TOOLCHAIN": "msvc",
+                "RMT_INSECURE_DEV": "OFF"
+            }
+        },
+        {
+            "name": "windows-x64-debug-insecure-dev",
+            "displayName": "MSVC x64 Debug Legacy (insecure-dev)",
+            "description": "Explicit Legacy development build for isolated trusted-network testing only.",
+            "inherits": "windows-x64-debug",
+            "binaryDir": "${sourceDir}/build/msvc/x64-debug-insecure-dev",
+            "cacheVariables": {
+                "RMT_INSECURE_DEV": "ON"
             }
         },
         {
             "name": "dev-mingw",
             "displayName": "MinGW GCC Debug (Ninja)",
-            "description": "开发期：MinGW GCC + Ninja，免管理员",
+            "description": "MinGW Debug core/tests. Legacy executables are disabled.",
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build",
+            "binaryDir": "${sourceDir}/build/mingw/x64-debug",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_C_COMPILER": "gcc.exe",
+                "CMAKE_CXX_COMPILER": "g++.exe",
+                "RMT_EXPECTED_TOOLCHAIN": "mingw",
+                "RMT_INSECURE_DEV": "OFF"
+            }
+        },
+        {
+            "name": "dev-mingw-insecure-dev",
+            "displayName": "MinGW GCC Debug Legacy (insecure-dev)",
+            "description": "Explicit Legacy development build for isolated trusted-network testing only.",
+            "inherits": "dev-mingw",
+            "binaryDir": "${sourceDir}/build/mingw/x64-debug-insecure-dev",
+            "cacheVariables": {
+                "RMT_INSECURE_DEV": "ON"
+            }
+        },
+        {
+            "name": "windows-x64-release",
+            "displayName": "MSVC x64 Release gate build",
+            "description": "Release build tree. Legacy executables are always disabled.",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/release/msvc-x64",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_C_COMPILER": "cl.exe",
+                "CMAKE_CXX_COMPILER": "cl.exe",
+                "RMT_EXPECTED_TOOLCHAIN": "msvc",
+                "RMT_INSECURE_DEV": "OFF"
+            }
+        },
+        {
+            "name": "dev-mingw-release",
+            "displayName": "MinGW x64 Release gate build",
+            "description": "Supplemental Release build tree. Legacy executables are always disabled.",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/release/mingw-x64",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+                "CMAKE_C_COMPILER": "gcc.exe",
+                "CMAKE_CXX_COMPILER": "g++.exe",
+                "RMT_EXPECTED_TOOLCHAIN": "mingw",
+                "RMT_INSECURE_DEV": "OFF"
             }
         }
     ],
@@ -35,8 +93,24 @@
             "configurePreset": "windows-x64-debug"
         },
         {
+            "name": "windows-x64-debug-insecure-dev",
+            "configurePreset": "windows-x64-debug-insecure-dev"
+        },
+        {
             "name": "dev-mingw",
             "configurePreset": "dev-mingw"
+        },
+        {
+            "name": "dev-mingw-insecure-dev",
+            "configurePreset": "dev-mingw-insecure-dev"
+        },
+        {
+            "name": "windows-x64-release",
+            "configurePreset": "windows-x64-release"
+        },
+        {
+            "name": "dev-mingw-release",
+            "configurePreset": "dev-mingw-release"
         }
     ],
     "testPresets": [
@@ -45,8 +119,24 @@
             "configurePreset": "windows-x64-debug"
         },
         {
+            "name": "windows-x64-debug-insecure-dev",
+            "configurePreset": "windows-x64-debug-insecure-dev"
+        },
+        {
             "name": "dev-mingw",
             "configurePreset": "dev-mingw"
+        },
+        {
+            "name": "dev-mingw-insecure-dev",
+            "configurePreset": "dev-mingw-insecure-dev"
+        },
+        {
+            "name": "windows-x64-release",
+            "configurePreset": "windows-x64-release"
+        },
+        {
+            "name": "dev-mingw-release",
+            "configurePreset": "dev-mingw-release"
         }
     ]
 }

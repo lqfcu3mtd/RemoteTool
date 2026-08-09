@@ -24,7 +24,7 @@ Legacy `remote_tool` / `agent_windows` 可以做 TCP 转发，但链路仍为明
 
 ## 不得误判的事实
 
-- 当前没有安全可发布的三端产品，`tools/build-release.sh` 也不是正式发布流程。
+- 当前没有安全可发布的三端产品；正式发布入口在任何输出变更前主动拒绝。
 - `device_id` 只是显示名，不能用于认证、授权、proxy 命名或路径。
 - RemoteE 对目标访问拥有最终决定权；RemoteM 只能申请，RemoteS 不能替代 E 授权。
 - RemoteS 与公网不可信，Relay 业务必须保持 M/E 端到端加密。
@@ -36,13 +36,8 @@ Legacy `remote_tool` / `agent_windows` 可以做 TCP 转发，但链路仍为明
 
 ## 当前下一代码任务
 
-执行新版路线图阶段 B，而不是旧 Runtime Task 7：
-
-1. 默认阻止 Legacy 明文数据面进入正式配置与打包；
-2. 为受信任网络开发保留显式 `insecure-dev` 开关和产物标识；
-3. 拆分 MSVC、MinGW、FRP 和 Release 构建树；
-4. Release 在临时目录生成并验证，失败不覆盖已有产物；
-5. 增加负向自动化，证明明文/Legacy 不能被误发。
+阶段 B 的 Legacy 发布阻断与构建树隔离已经实现。下一项是新版路线图阶段 C：以成熟 TLS
+为优先候选验证窄 `SecureChannel`，不得继续旧 Runtime Task 7。
 
 此阶段会改变发布和构建行为，编码前先检查当前脚本、CMake 预设、用户工作区改动和已有测试，
 再给出范围、失败行为、兼容性与验证策略。
@@ -65,9 +60,9 @@ cmake --build --preset dev-mingw
 ctest --preset dev-mingw --output-on-failure
 ```
 
-当前两个预设共用 `build/`，不能在另一编译器缓存上直接切换。影响控制连接、Session、映射
-或转发时再运行 `python tools\smoke_e2e.py`；它只验证 Legacy Loopback，不证明新 FRP 产品
-通过。
+预设分别使用 `build/msvc`、`build/mingw`、`build/release` 和 `build/frp`，并校验编译器
+类型。Legacy Loopback 必须先使用 `*-insecure-dev` 预设显式构建，再运行
+`python tools\smoke_e2e.py`；它只验证旧数据面，不证明新 FRP 产品通过。
 
 ## 交付报告
 

@@ -142,9 +142,10 @@ cmake --build --preset dev-mingw
 ctest --preset dev-mingw --output-on-failure
 ```
 
-当前两个预设共用 `build/`。不得在已有的另一编译器 CMake 缓存上直接切换工具链；需要同时
-验证两个工具链时，应使用彼此独立的干净构建树或工作区。构建命令可以生成 `build/` 内容，
-但不得手工编辑或提交生成物。
+当前预设使用独立构建树：MSVC Debug、MinGW Debug、Release 和 FRP 分别位于
+`build/msvc/`、`build/mingw/`、`build/release/` 和 `build/frp/`。不得绕过预设中的工具链
+契约或在已有的另一编译器缓存上直接切换工具链。构建命令可以生成 `build/` 内容，但不得
+手工编辑或提交生成物。
 
 `tools/devcheck.sh` 和 `tools/msvc-check.sh` 只属于快速局部检查，不代表完整 CMake/CTest
 验证。端到端命令为：

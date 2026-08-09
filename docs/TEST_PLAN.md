@@ -74,6 +74,16 @@
 - 30 分钟测试记录内存、句柄、线程、重连和错误趋势，无持续线性增长或失控重启；
 - Disabled 测试不计入通过；Legacy Disabled 测试可不修，但新数据面必须有等价覆盖。
 
+### 2.4 阶段 B 构建与发布负向门禁
+
+- 默认 MSVC、默认 MinGW 和所有 Release 构建树不得出现 Legacy GUI 可执行文件；
+- 只有 Debug + `RMT_INSECURE_DEV=ON` 生成两个名称含 `insecure-dev` 的 Legacy 程序；
+- `RMT_INSECURE_DEV=ON` 与非 Debug 配置组合必须在配置阶段返回非零；
+- Legacy 启动只接受精确确认参数，大小写变化、前后缀或 `=value` 均不接受；
+- 正式发布入口在三角色安全门禁未完成时返回非零，且在拒绝前不创建、删除、重命名或覆盖
+  `dist` 的任何内容；测试使用二进制哨兵和嵌套文件逐字节比较；
+- CMake 预设记录并检查预期编译器，MSVC、MinGW、FRP 和 Release 缓存不得复用。
+
 > 下方第 3～15 节是 Legacy RMT/1 的详细回归清单。行为仍存在时继续测试；被新数据面取代
 > 后不得用这些测试推导 FRP V2 已通过。
 

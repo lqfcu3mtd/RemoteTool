@@ -1,8 +1,8 @@
 # 安装与构建说明（INSTALL）
 
 > 本文保留早期工具安装细节。当前完整验证优先使用仓库 CMake 预设，命令见
-> [README](../README.md)。在构建树隔离完成前，MSVC 与 MinGW 预设仍共用 `build/`；不得在
-> 另一编译器的现有缓存上直接切换工具链。
+> [README](../README.md)。MSVC、MinGW、FRP 和 Release 已使用独立构建树；不得绕过预设
+> 的编译器契约或在另一工具链缓存上原地切换。
 
 > 适用阶段：Phase 0 开发期（平台无关核心层）。生产构建（Win32 GUI / DPAPI / mbedTLS）见第 2 节。
 > **磁盘约定：所有开发工具一律安装到 D 盘**（C 盘空间紧张，详见用户约定）。
@@ -103,8 +103,8 @@ bash tools/devcheck.sh
 
 ```bash
 cmake --preset windows-x64-debug
-cmake --build build --config Debug
-ctest --test-dir build --config Debug --output-on-failure
+cmake --build --preset windows-x64-debug
+ctest --preset windows-x64-debug --output-on-failure
 ```
 
 > `windows-x64-debug` preset 随 `CMakePresets.json` 落地后生效（见 `IMPLEMENTATION_PLAN.md`）。

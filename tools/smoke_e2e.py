@@ -9,7 +9,7 @@ Topology (all on loopback):
 The script:
   1. starts an in-process TCP echo server on 127.0.0.1:19001
   2. writes rt/ and ag/ config dirs (mapping enabled at startup)
-  3. launches remote_tool.exe and agent_windows.exe
+  3. launches the explicitly enabled Legacy insecure-dev programs
   4. waits for the tunnel + mapping to come up
   5. sends random payloads through 127.0.0.1:10099 and verifies the echo
      bytes are identical (sha256), plus a second connection for good measure
@@ -33,7 +33,10 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "build", "bin")
+BIN = os.environ.get(
+    "RMT_SMOKE_BIN_DIR",
+    os.path.join(ROOT, "build", "mingw", "x64-debug-insecure-dev", "bin"),
+)
 WORK = os.path.join(ROOT, ".smoke-e2e")
 ECHO_PORT = 19001
 MAP_PORT = 10099
@@ -149,7 +152,10 @@ def main():
     env = dict(os.environ)
     env["PATH"] = r"D:\tools\mingw64\bin" + os.pathsep + env.get("PATH", "")
 
-    rt = subprocess.Popen([os.path.join(BIN, "remote_tool.exe")],
+    acknowledgement = "--i-understand-this-is-insecure-dev"
+    rt = subprocess.Popen(
+                          [os.path.join(BIN, "remote_tool-insecure-dev.exe"),
+                           acknowledgement],
                           cwd=rt_dir, env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, errors="replace")
@@ -158,7 +164,9 @@ def main():
         # Wait for the control listener, then bring the agent up.
         if not wait_port(CTRL_PORT, 10, [rt]):
             raise RuntimeError("remote_tool did not start listening on 4433")
-        ag = subprocess.Popen([os.path.join(BIN, "agent_windows.exe")],
+        ag = subprocess.Popen(
+                              [os.path.join(BIN, "agent_windows-insecure-dev.exe"),
+                               acknowledgement],
                               cwd=ag_dir, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace")
