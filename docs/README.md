@@ -1,48 +1,65 @@
-# 远程维护隧道工具文档索引
+# RemoteTool 文档索引
 
-本目录是项目的完整、工具无关开发依据。接手者不需要阅读历史聊天记录。
+本目录同时保留当前 FRP 三端产品规范和 Legacy 两端实现资料。接手者必须先判断文档适用
+范围，不能把 Legacy 的协议、绿色目录或发布结论套到新产品。
 
-## 必读顺序
+## 当前必读顺序
 
-1. [DEVELOPMENT_SPEC.md](DEVELOPMENT_SPEC.md)：产品目标、范围、最终形态和非目标。
-2. [PROTOCOL_SPEC.md](PROTOCOL_SPEC.md)：精确通信协议、状态机、安全与并发规则。
-3. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)：模块边界、阶段任务和完成定义。
-4. [CONFIG_SPEC.md](CONFIG_SPEC.md)：文件位置、JSON字段、默认值和密钥落盘。
-5. [TEST_PLAN.md](TEST_PLAN.md)：测试矩阵和发布验收。
-6. [CODING_STANDARDS.md](CODING_STANDARDS.md)：命名、命名空间、头文件、平台隔离、RAII、提交粒度。
-7. [ENVIRONMENT.md](ENVIRONMENT.md)：开发环境验证记录（工具链位置、版本、验证脚本、已知坑）。
-8. [INSTALL.md](INSTALL.md)：工具链安装与构建验证步骤。
-9. [AI_HANDOFF_PROMPT.md](AI_HANDOFF_PROMPT.md)：交给代码大模型时使用的统一提示词。
+1. [../STATUS.md](../STATUS.md)：当前进度、验证证据、已知限制和发布状态的唯一真实来源。
+2. [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)：
+   当前产品、安全、运行形态和首版范围的规范基线。
+3. [安全 FRP 产品路线图](superpowers/plans/2026-08-09-secure-frp-product-roadmap.md)：
+   实施顺序、失败行为和阶段门禁。
+4. [TEST_PLAN.md](TEST_PLAN.md)：Legacy 测试清单及 FRP V2 新门禁。
+5. [CODING_STANDARDS.md](CODING_STANDARDS.md)：C++、分层、并发、验证和提交约定。
+6. [ENVIRONMENT.md](ENVIRONMENT.md) 与 [INSTALL.md](INSTALL.md)：工具链和环境准备。
 
-> 接手进度看仓库根目录的 `STATUS.md`——它是项目进度的唯一真实来源。
+## 文档适用范围
 
-## 已确认的关键决策
+| 文档 | 地位 | 用途 |
+|---|---|---|
+| `STATUS.md` | 当前、唯一进度事实 | 判断已实现、已验证、Disabled、未执行和发布阻断项 |
+| FRP 三端产品架构 V2 | 当前规范 | RemoteM/S/E、信任、配对、控制、授权、服务、发布 |
+| 安全 FRP 产品路线图 | 当前路线 | 阶段 A～I 的顺序与验收，不是已完成清单 |
+| `TEST_PLAN.md` | 当前测试入口 | V2 门禁 + 保留的 Legacy 组件测试 |
+| `DEVELOPMENT_SPEC.md` | Legacy 参考 | 旧 RemoteTool/Agent 两端 MVP 产品范围 |
+| `PROTOCOL_SPEC.md` | Legacy 参考 | 旧 RMT/1 帧、消息和 Session 状态机 |
+| `CONFIG_SPEC.md` | Legacy 参考 | 旧绿色目录与 JSON schema |
+| `IMPLEMENTATION_PLAN.md` | 历史计划 | 旧 Phase 0～6，不再决定新产品实施顺序 |
+| 2026-07-26 三端架构 | 历史提案 | V2 形成前的设计背景；冲突处由 V2 取代 |
+| FRP Runtime Foundation 计划 | 部分执行的历史计划 | Tasks 1～6 已完成；7～12 暂停并等待新版前置阶段 |
+| `AI_HANDOFF_PROMPT.md` | 当前接手入口 | 汇总必读顺序和下一代码任务；不能代替事实来源 |
 
-| 项目 | 决定 |
-|---|---|
-| RemoteTool平台 | 最低 Windows 10 x64；Windows Server 2016 x64（桌面体验）；支持 Windows 11 x64 |
-| 第一版Agent | 最低 Windows 10 x64；Windows Server 2016 x64（桌面体验）；支持 Windows 11 x64 |
-| 后续Agent | Linux/OpenWrt，按CPU和SDK分别构建 |
-| 连接方向 | Agent主动连接RemoteTool |
-| 访问方式 | 工程师使用已有SSH客户端和浏览器 |
-| 本地映射 | `127.0.0.1:端口`，不创建虚拟网卡 |
-| 协议 | 单条加密长连接中的多路TCP Session |
-| 并发 | 一个映射允许多个SSH/Web TCP连接 |
-| GUI | RemoteTool使用Win32；Agent仅最小状态窗口 |
-| 安全 | TLS-PSK、长期设备密钥、动态会话密钥 |
-| 首次配对 | Demo允许一次性短码；正式部署应使用高熵引导密钥或PAKE |
-| 非目标 | 内置终端、内置浏览器、VPN、云中继、文件管理、UDP |
+文档与代码、测试不一致时，先确认当前行为并在 `STATUS.md` 记录。只有涉及产品行为、兼容性
+或安全边界的选择才请求新决策；不得静默选择最方便的解释。
+
+## 已确认的首版边界
+
+- 三个角色：RemoteM 普通用户 GUI、RemoteS 单端口不可信中继、RemoteE 最终授权端。
+- RemoteE 与 RemoteS 最终同时支持便携模式和低权限 Windows Service。
+- Direct 与 Relay 由用户手动选择，均通过相同的 M/E 端到端安全网关；Auto 延后。
+- `device_id` 只作为显示名；M/E 和 M/S 首次连接通过临时安全会话与双端数字确认绑定公钥。
+- M 可以批量请求目标；E 同意后写入独立白名单，并可在 E 本机按 M 身份开启 YOLO。
+- RemoteS 不获得业务明文、目标地址/端口、映射显示名、请求原因或白名单内容。
+- 首版只支持 TCP 与 IPv4/DNS→IPv4；每个 E 默认最多 128 条活动业务连接。
+- 正式发布要求三角色单 EXE、无 Legacy 入口、代码签名和 30 分钟混合稳定性测试。
+- 8 小时 soak、Auto、IPv6、UDP、HA、自动更新和云备份不属于首版强制范围。
+
+完整决策账本位于 FRP 三端产品架构 V2 第 23 节。
 
 ## 开发执行规则
 
-- 一次只推进一个Phase；
-- 每个Phase先测试再标记完成；
-- 不因后续Phase尚未实现而添加假实现或静默fallback；
-- 不改变协议字段、默认端口或安全规则来绕过失败测试；
-- 每次交付说明已完成、测试结果、剩余范围和已知限制；
-- 任何模型开始编码前都必须读取上述规范文件 + `STATUS.md` + `CODING_STANDARDS.md`。
+- 先完成当前阶段门禁，再进入下一阶段；不以 GUI 或打包表象替代安全纵向链路。
+- 每次行为变化同步对应规范、自动化和 `STATUS.md`。
+- 不留下永远成功、吞错、未接线或只为通过测试的占位实现。
+- 所有外部输入、异步生命周期、资源、队列和超时有界；安全失败默认拒绝。
+- 未运行的检查写 `NOT RUN`；Disabled 测试不计入通过。
+- 当前 Legacy 明文链路只能在受信任网络测试，不能进入正式发布。
 
-## 环境准备
+## 其他参考
 
-- 工具链安装、构建与测试验证见 [INSTALL.md](INSTALL.md)。
-- 开发期使用免管理员 MinGW-w64（D 盘）验证平台无关核心层；生产构建需 VS2022 + MSVC。
+- [THIRD_PARTY.md](THIRD_PARTY.md)：第三方版本、许可证和运行时约束。
+- [DEV_WORKFLOW.md](DEV_WORKFLOW.md)：历史协作流程；当前执行规则以根目录 `AGENTS.md` 和
+  运行环境约束为准。
+- [../OPERATION_MANUAL.md](../OPERATION_MANUAL.md)：Legacy 本机操作参考，只能用于受信任
+  Loopback/隔离网络测试。

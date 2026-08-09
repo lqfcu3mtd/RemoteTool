@@ -1,6 +1,12 @@
 # 远程维护隧道工具测试计划
 
-版本：1.0
+版本：2.0
+
+适用范围：FRP 三端产品 V2 门禁 + Legacy RMT/1 回归参考
+
+> 2026-08-09 起，首个正式版本的强制稳定性验证为 **30 分钟混合压力测试**；8 小时 soak
+> 是扩大部署前的可选验证，不是强制发布门禁。下方 RMT/1 帧和 Session 清单仍用于 Legacy
+> 回归，但不能替代新产品的配对、授权、FRP Relay、服务和端到端安全测试。
 
 ## 1. 测试原则
 
@@ -21,8 +27,55 @@
 | Integration | TCP、Tunnel、Session | 是 | 是 | 是 |
 | E2E | RemoteTool-Agent-目标服务 | 核心改动 | 是 | 是 |
 | Fault | 断网、半包、超时、拥塞 | 否 | 是 | 是 |
-| Soak | 长时间和内存趋势 | 否 | 可选 | 是 |
+| Stability | 30分钟混合负载和资源趋势 | 否 | 是 | 是 |
+| Extended Soak | 8小时扩大部署观察 | 否 | 可选 | 可选 |
 | Windows Manual | GUI、绿色运行、工具互通 | 否 | Phase 4起 | 是 |
+
+### 2.1 FRP V2 纵向样机门禁
+
+在产品 GUI、服务和单 EXE 之前，使用固定 FRP v0.69.1、独立 `frpc` / `frps`、预置高熵
+测试身份和静态目标授权验证：
+
+- RemoteS 对公网只监听一个配置的 TCP 端口，Admin、Store、plugin 和 GUI IPC 只在回环；
+- RemoteE 不开放入站端口，M/E 均主动连接 RemoteS；
+- 真实 STCP/visitor 字节流经过 M/E `SecureMappingGateway`，RemoteS 抓包、日志和状态文件
+  不包含业务明文、目标地址/端口、映射显示名、申请原因或白名单内容；
+- SSH 交互、普通 HTTP、SCP 和 100 MiB 双向 SHA-256 一致；
+- 每条业务连接重新验证身份、映射 ID、授权 generation 和 RemoteE 目标规则；
+- 半关闭、慢消费者、断网、取消、M/E/S/FRP 崩溃和重启结果稳定，队列与超时有界；
+- 固定 TOML 字段、Store 请求/响应、动态端口、状态和错误映射有契约测试。
+
+纵向样机未通过时，不进入真实配对、服务化或单 EXE 工作。
+
+### 2.2 FRP V2 安全拒绝矩阵
+
+自动化至少覆盖：
+
+- 过期、重复、猜测、抢占的配对码及双端数字比较不一致；
+- 配对中间人、握手重放、篡改、旧 generation、旧授权和已吊销密钥；
+- 同名不同公钥、未授权登录、跨 RemoteM 命名空间和代理冒用；
+- 密文、控制消息、映射 ID、Relay 凭证和目标请求篡改；
+- RemoteM 远程开启 YOLO、绕过白名单或访问通配、广播、组播、IPv6 目标；
+- 普通与强制吊销的不同连接语义；
+- 密钥、连接码、业务负载或完整凭证写入日志、错误、崩溃输出和状态文件；
+- RemoteS 审计文件与 Windows Event Log 均不可用时拒绝新公网登录，并保持已有连接；
+- 未授权 Windows SID 经 GUI/命名管道执行配对、审批、YOLO、吊销或敏感配置修改。
+
+### 2.3 FRP V2 正式发布门禁
+
+- RemoteM、RemoteS、RemoteE 三角色各自单 EXE；Release 不含 Legacy/明文入口；
+- 运行时清单、大小、SHA-256、PE x64、版本、架构与第三方许可证检查通过；
+- 正式对外产物 Authenticode 签名和发布者链校验通过；开发、调试和内部测试不受正式证书
+  阻塞；
+- Windows 10 x64、Windows 11 x64、Windows Server 2016 x64 实机验证便携与服务模式；
+- 服务注销、GUI 退出、系统重启、ACL IPC、调用者 SID、低权限服务身份和备份恢复通过；
+- 手动 Direct 与 Relay 均通过相同的端到端安全、目标授权、吊销、日志和资源测试；
+- 128 并发连接、慢消费者、断连、重启、半关闭和 30 分钟混合压力测试通过；
+- 30 分钟测试记录内存、句柄、线程、重连和错误趋势，无持续线性增长或失控重启；
+- Disabled 测试不计入通过；Legacy Disabled 测试可不修，但新数据面必须有等价覆盖。
+
+> 下方第 3～15 节是 Legacy RMT/1 的详细回归清单。行为仍存在时继续测试；被新数据面取代
+> 后不得用这些测试推导 FRP V2 已通过。
 
 ## 3. 单元测试清单
 
@@ -251,7 +304,7 @@ RemoteTool和Agent日志不得出现SSH认证内容。
 
 每个故障场景要求：无崩溃、无死锁、句柄最终释放、界面状态准确、错误码明确。
 
-## 12. 性能与资源基线
+## 12. Legacy 性能与资源基线
 
 Demo不是性能产品，但需要建立回归基线。建议在普通Windows x64电脑记录：
 
@@ -261,18 +314,19 @@ Demo不是性能产品，但需要建立回归基线。建议在普通Windows x6
 - 单Session吞吐；
 - 32 Session总吞吐；
 - 心跳延迟；
-- 8小时句柄数和内存趋势。
+- 30分钟混合负载下的句柄数、线程数、内存和重连趋势；
+- 条件允许时补充8小时扩大部署观察。
 
 硬性要求：
 
 - 空闲时不得忙轮询单核；
 - Session关闭后Socket和计时器数量回落；
-- 8小时测试不出现持续线性内存增长；
+- 30分钟强制测试不出现持续线性资源增长；如执行8小时测试，同样不得持续线性增长；
 - 控制心跳不能因单一大流量Session超时。
 
 具体吞吐数值在首次稳定实现后记录为后续回归基线，不在编码前虚构指标。
 
-## 13. Windows人工验收
+## 13. Legacy Windows人工验收
 
 Windows 10 x64、Windows 11 x64和Windows Server 2016 x64（桌面体验）分别执行：
 
@@ -295,6 +349,10 @@ Windows 10 x64、Windows 11 x64和Windows Server 2016 x64（桌面体验）分�
 出现以下任一情况不得发布：
 
 - 已知远程代码执行、认证绕过或明文密钥问题；
+- Legacy 或任何明文数据面可进入正式 Release；
+- SecureChannel、M/E 端到端业务网关、真实配对或 RemoteE 最终授权未完成；
+- RemoteS 能读取业务明文或从产品状态获得目标授权详情；
+- RemoteS 同时无法写最小审计与 Windows Event Log，却仍接受新公网登录；
 - Release可退回明文；
 - 多Session数据串线；
 - 关闭一个Session导致其他Session异常；
@@ -304,6 +362,9 @@ Windows 10 x64、Windows 11 x64和Windows Server 2016 x64（桌面体验）分�
 - 需要管理员权限才能正常启动；
 - Windows 10 x64、Windows 11 x64或Windows Server 2016 x64（桌面体验）任一正式支持基线的核心验收未执行；
 - 第三方许可证未确认。
+
+此外，正式对外产物未签名、三角色单 EXE 未完成、30 分钟混合稳定性测试未执行或三平台
+实机矩阵未执行时均不得发布。8 小时 soak 未执行本身不阻断首个正式版本。
 
 ## 15. 测试报告模板
 
@@ -319,23 +380,30 @@ Windows 10 x64、Windows 11 x64和Windows Server 2016 x64（桌面体验）分�
 - Unit: pass/fail
 - Integration: pass/fail
 - E2E: pass/fail
+- Security negative: pass/fail
+- Disabled (not counted):
 
 ## Manual
 - SSH multi-connection: pass/fail
 - Web multi-window: pass/fail
 - Reconnect: pass/fail
-- Green package: pass/fail
+- Direct/Relay actual route: pass/fail
+- Windows service/IPC/SID: pass/fail
+- Signed single-EXE release: pass/fail
 
-## Soak
+## Stability
 - Duration:
 - Peak sessions:
 - Initial/final memory:
 - Initial/final handles:
+- Initial/final threads:
+- Reconnect/error trend:
 
 ## Security
-- TLS capture check:
-- Invalid PSK:
-- Target policy:
+- SecureChannel / pairing:
+- Relay capture and metadata check:
+- Whitelist / YOLO / revoke:
+- Secret-log scan:
 
 ## Known issues
 - ...

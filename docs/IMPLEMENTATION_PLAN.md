@@ -1,5 +1,11 @@
 # 远程维护隧道工具实现计划
 
+> **历史计划（2026-08-09 标注）：** 本文只记录 Legacy RemoteTool/Agent Phase 0～6，
+> 不再决定 FRP 三端产品的开发顺序，也不能用其“Phase 完成”推导安全发布资格。新实施顺序见
+> [安全 FRP 产品路线图](superpowers/plans/2026-08-09-secure-frp-product-roadmap.md)。
+> 文中的 8 小时稳定性要求仅属于旧计划；V2 首个正式版本强制 30 分钟混合稳定性测试，
+> 8 小时 soak 为扩大部署前可选项。
+
 版本：1.0  
 覆盖范围：Phase 0～6（Windows MVP）
 

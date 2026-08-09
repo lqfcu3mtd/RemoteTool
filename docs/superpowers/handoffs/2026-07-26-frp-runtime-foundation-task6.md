@@ -1,5 +1,10 @@
 # FRP Runtime Foundation Task 6 交接
 
+> **后续入口已更新（2026-08-09）：** 本文对 Tasks 1～6 的完成记录继续有效，但原先“从
+> Task 7 继续”的交接已被
+> [安全 FRP 产品路线图](../plans/2026-08-09-secure-frp-product-roadmap.md) 重排。先完成发布护栏、
+> `SecureChannel` 选型和真实 Relay 纵向样机；不要直接执行旧 Task 7。
+
 ## 继续入口
 
 - 仓库：`D:\coding\RemoteTool`
@@ -9,7 +14,9 @@
 - 执行计划：`docs/superpowers/plans/2026-07-26-frp-runtime-foundation.md`
 - 当前停点：Tasks 1–6 已实施并提交；按用户要求尚未开始 Task 7。
 
-下一次应从 Task 7“生成受控 FRP TOML 和类型化 TCP/STCP Store 载荷”开始。Tasks 7、9、12 采用“实现后立即补测试”；Tasks 8、10、11 保留关键测试先行和红—绿验证。每个 Task 验证通过后独立提交，每完成 2–3 个 Task 做阶段回归。
+原交接曾要求从 Task 7“生成受控 FRP TOML 和类型化 TCP/STCP Store 载荷”继续；该入口现已
+撤销。Tasks 7～12 的历史验收内容继续保留，只有新版路线图的前置阶段通过并完成逐项适配后
+才能恢复。
 
 ## 已完成提交
 

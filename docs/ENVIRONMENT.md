@@ -1,5 +1,9 @@
 # 开发环境验证记录
 
+> 本文记录 2026-07-18 的机器特定环境，不是最新构建通过证明。当前验证命令、构建树限制和
+> 最新结果以根目录 `AGENTS.md`、[README](../README.md) 与 [STATUS](../STATUS.md) 为准。
+> `devcheck.sh` / `msvc-check.sh` 只做局部检查，不能替代完整 CMake/CTest。
+
 版本：1.0
 日期：2026-07-18
 维护者：RemoteTool 团队

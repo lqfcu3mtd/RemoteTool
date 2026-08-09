@@ -1,5 +1,11 @@
 # 远程维护隧道工具开发规格书
 
+> **适用范围（2026-08-09）：Legacy 两端 MVP 参考。** 本文描述旧
+> `RemoteTool` / `Agent` 产品，不再定义 RemoteM / RemoteS / RemoteE 的正式产品范围。
+> 新开发以 [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)
+> 和 [新版路线图](superpowers/plans/2026-08-09-secure-frp-product-roadmap.md) 为准；冲突处由
+> V2 取代。本文中的“加密”“发布”和“完成”表述不代表当前 Legacy 实现已经安全发布。
+
 版本：V1.0  
 状态：需求确认稿  
 适用阶段：MVP / Demo

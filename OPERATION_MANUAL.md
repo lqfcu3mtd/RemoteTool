@@ -1,5 +1,10 @@
 # RemoteTool v0.1 操作手册
 
+> **Legacy 本机测试手册。** 当前程序使用明文 TCP，配对码不是安全身份，Agent 也未执行
+> 目标白名单。本手册只能用于 `127.0.0.1` 或受信任隔离网络中的迁移对照；不要将监听端口
+> 暴露到公网，不要把 `Online` / `Running` 理解为安全认证完成。RemoteM / RemoteS /
+> RemoteE 新产品的操作流程将在对应功能实现后另行编写，当前状态见 [STATUS.md](STATUS.md)。
+
 ## 概述
 
 RemoteTool 是一个反向 TCP 隧道工具。Agent 主动连接 RemoteTool，RemoteTool 通过 Agent 访问内网目标设备。

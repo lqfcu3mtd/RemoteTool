@@ -1,7 +1,13 @@
 # RemoteM / RemoteS / RemoteE：FRP 三端架构设计
 
+> **历史架构提案。** 2026-08-09 起由
+> [FRP 三端产品架构 V2](2026-08-09-frp-three-tier-architecture-v2.md) 取代冲突内容。
+> 本文仍可用于理解 FRP Direct/STCP Runtime 背景，但“首版 Auto”“三端仅 GUI/绿色运行”以及
+> 先完成 Runtime 再验证安全纵向链路等结论不再有效。当前实施顺序见
+> [安全 FRP 产品路线图](../plans/2026-08-09-secure-frp-product-roadmap.md)。
+
 - 日期：2026-07-26
-- 状态：已获用户批准的架构基线
+- 状态：历史提案；已被 V2 取代
 - 适用版本：现有 RemoteTool v0.1.2 之后的架构演进
 
 ## 1. 决策摘要

@@ -1,92 +1,107 @@
-# Remote Maintenance Tunnel Tool
+# RemoteTool
 
-轻量化反向 TCP 隧道工具。公司工程师通过本机 SSH 客户端或浏览器访问 RemoteTool 的回环端口，RemoteTool 经 Agent 反向连接转发到现场设备。
+RemoteTool 是面向 Windows x64 的远程维护隧道项目。目标产品由 RemoteM、RemoteS、
+RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，为已经配对且由 RemoteE
+授权的 TCP 目标提供端到端保护。
 
-**当前状态：Phase 6（发布与验证）进行中。端到端 Web/SSH/SCP 已验证通过。链路目前为明文 TCP（server-side TLS 未实现），仅限受信任网络测试。** 详见 [STATUS.md](STATUS.md)（进度唯一真实来源）。
+> **当前仓库还不是安全发布版本。** 现有 `remote_tool` / `agent_windows` 数据链路仍是
+> Legacy 明文 TCP：server-side TLS、真实密钥配对和目标策略执行尚未完成。它只能在受信任
+> 网络中用于开发和迁移对照，不得部署到公网或描述为生产可用。当前事实以
+> [STATUS.md](STATUS.md) 为准。
 
-## 绿色发布
+## 当前工作线
 
-发行包仅 2 个 exe，输出到固定路径 `D:\coding\RemoteTool\dist\`：
+| 工作线 | 当前状态 |
+|---|---|
+| Legacy 两端原型 | TCP 转发、GUI 和 Loopback 测试可用；安全发布不合格 |
+| FRP Runtime 基础 | 原计划 Tasks 1～6 已实现；Tasks 7～12 已暂停并等待重排 |
+| FRP 三端产品 V2 | 架构与路线已确认；SecureChannel 和真实 Relay 纵向样机尚未实现 |
 
+后续先阻断 Legacy 误发布并隔离构建树，再做安全通道选型和真实 FRP Relay 纵向样机。
+不会先为单 EXE、Auto 路由或正式签名采购增加依赖。
+
+## 必读文档
+
+1. [STATUS.md](STATUS.md)：唯一进度事实来源、最新验证和发布阻断项。
+2. [FRP 三端产品架构 V2](docs/superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)：
+   已确认的产品、安全和运行边界。
+3. [安全 FRP 产品路线图](docs/superpowers/plans/2026-08-09-secure-frp-product-roadmap.md)：
+   后续阶段顺序、失败行为和验收门禁。
+4. [docs/README.md](docs/README.md)：当前规范与 Legacy 参考文档索引。
+5. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
+
+## 仓库结构
+
+```text
+apps/               Win32 GUI 应用层
+include/rmt/         rmt_core 公开 C++17 接口
+src/                 rmt_core 实现
+tests/unit/          确定性组件与状态机测试
+tests/integration/   Loopback、进程和 Win32 资源测试
+cmake/               依赖与构建逻辑
+tools/               构建、发布和端到端验证工具
+third_party/         固定版本第三方代码
+docs/                当前规范、历史规范和实施记录
 ```
-dist/
-├── remote_tool.exe    ~1.5 MB   （服务端，工程师机器）
-├── agent.exe          ~1.5 MB   （客户端，现场机器）
-└── README.md
+
+当前代码仍生成两个 Legacy Win32 GUI 程序 `remote_tool`、`agent_windows` 和共享静态库
+`rmt_core`。RemoteM、RemoteS、RemoteE 是目标产品角色，不代表三个产品程序已经完成。
+
+## 开发构建与验证
+
+Windows 产品验证优先使用 VS2022 x64 开发者环境：
+
+```powershell
+cmake --preset windows-x64-debug
+cmake --build --preset windows-x64-debug
+ctest --preset windows-x64-debug --output-on-failure
 ```
 
-无 MinGW 运行时依赖（仅 KERNEL32/USER32/GDI32/WS2_32/UCRT 系统 DLL），复制到目标机器即可运行。
+MinGW 只作为补充开发检查：
 
-### 构建
-
-```bash
-bash tools/build-release.sh   # 2026-07-19 已验证：MinGW Release 构建 + strip + DLL 依赖检查
+```powershell
+cmake --preset dev-mingw
+cmake --build --preset dev-mingw
+ctest --preset dev-mingw --output-on-failure
 ```
 
-### 开发构建与测试
+当前两个预设仍共用 `build/`。在阶段 B 完成构建树隔离前，不要在另一编译器的现有 CMake
+缓存上直接切换工具链；需要验证两种工具链时使用彼此独立的干净构建树或工作区。
 
-```bash
-cmake --preset dev-mingw && cmake --build --preset dev-mingw && ctest --preset dev-mingw
-# 16/16 通过，零编译警告（需把 D:\tools\mingw64\bin 加入 PATH）
-# 输出目录：build/bin/  （remote_tool.exe, agent_windows.exe, 测试 exe 等）
+影响控制连接、Session、映射或转发时，再运行：
 
-python tools/smoke_e2e.py     # 端到端冒烟：echo 回显 sha256 校验，自动清理
+```powershell
+python tools\smoke_e2e.py
 ```
 
-## 使用
+该脚本验证的是当前 Legacy Loopback 数据路径，不能证明 FRP 三端产品、安全配对或正式发布
+已经完成。`multi_session_test` 当前在 CTest 中禁用，不计入通过数量。
 
-**RemoteTool**（公司工程师机器）：
-1. 双击 `remote_tool.exe`（首次运行生成 `remote_tool.json`，默认监听 0.0.0.0:4433）
-2. 点 Devices 区 **+ Add** 添加设备，选中设备后在配对码面板查看/复制配对码（10 分钟有效；当前为 UI 层 stub，PSK 配对协议接通前仅作标识）
-3. 点 Port mappings 区 **+ Add** 添加映射（名称/设备/本地端口/目标地址），状态 Running 即开始监听
-4. 本机连接 `127.0.0.1:<本地端口>` 即可访问现场目标；Start/Stop/Edit/Delete 实时生效
-5. `Settings...`（工具栏或 Edit 菜单）可改监听地址/端口、心跳超时、单 Agent 会话上限（端口变更需重启生效）
+## Legacy 开发使用范围
 
-**Agent**（现场机器）：
-1. 复制 `agent.exe` 到现场机器任意目录，首次双击在同目录生成 `agent.json`
-2. 点 `Settings...`：Device ID 改成工程师给的 ID、Server 改成 RemoteTool 机器的 IP
-3. 大号状态文字显示绿色 `Online` 即连接成功
+当前 `remote_tool.exe` 和 `agent_windows.exe` 只保留用于：
 
-> `agent.json.target_policy` 仅为旧配置兼容字段，当前版本不执行目标白名单；访问范围由 RemoteTool 上保存的映射配置控制。
+- 受信任回环或隔离局域网中的功能回归；
+- 与新 FRP 数据面比较 SSH、HTTP、SCP、半关闭和并发行为；
+- 迁移旧设备显示名和映射意图。
 
-### 配置文件
+不得依赖当前配对码、`device_id`、Legacy PSK 客户端路径或 FRP 字符串作为产品身份。旧映射
+迁移到新产品时必须重新由 RemoteE 审批，所有 RemoteE 必须重新安全配对。
 
-| 文件 | 在哪台机器 | 内容 |
-|---|---|---|
-| `remote_tool.json` | RemoteTool 机器 | 监听端口、心跳、并发上限（GUI Settings 可编辑） |
-| `devices.json` | RemoteTool 机器 | 已添加的设备（ID + 显示名） |
-| `mappings.json` | RemoteTool 机器 | 端口映射（名称、设备、本地入口、远端目标） |
-| `agent.json` | Agent 机器 | Device ID、Server 地址；`target_policy` 为旧兼容字段 |
+## 发布状态
 
-## 开发者起点
+`tools/build-release.sh` 当前仍会生成 Legacy 明文产物。它是需要在路线图阶段 B 修正的历史
+脚本，**现在不得作为正式发布流程使用**，其输出也不代表安全发行包。
 
-按顺序阅读：
+开发、调试和内部测试可以不签名或使用测试证书。首个正式对外版本必须同时满足三角色单
+EXE、Legacy 入口移除、端到端安全与授权、Windows 实机矩阵、30 分钟混合稳定性测试、
+第三方复核及 Authenticode 签名；完整门禁见新版路线图。
 
-0. [STATUS.md](STATUS.md)：**当前进度**（进度的唯一真实来源）
-1. [docs/INSTALL.md](docs/INSTALL.md)：环境准备与构建安装说明
-2. [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)：环境验证记录
-3. [docs/README.md](docs/README.md)：文档索引
-4. [docs/DEVELOPMENT_SPEC.md](docs/DEVELOPMENT_SPEC.md)：产品规格
-5. [docs/PROTOCOL_SPEC.md](docs/PROTOCOL_SPEC.md)：协议规范
-6. [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)：实施计划
-7. [docs/CONFIG_SPEC.md](docs/CONFIG_SPEC.md)：配置规范
-8. [docs/TEST_PLAN.md](docs/TEST_PLAN.md)：测试规范
-9. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码规范
-10. [docs/AI_HANDOFF_PROMPT.md](docs/AI_HANDOFF_PROMPT.md)：AI 交接提示词（kimi-code 版）
+## 支持平台
 
-> 接手后先跑 `cmake --preset dev-mingw && cmake --build --preset dev-mingw && ctest --preset dev-mingw` + `python tools/smoke_e2e.py` 验证环境。
+- Windows 10 x64
+- Windows 11 x64
+- Windows Server 2016 x64 及后续版本
 
-不得仅凭本 README 开始实现；完整需求以上述文档为准。
-
-## 体积优化要点
-
-- **mbedTLS 瘦身**：仅启用 PSK + AES-128-GCM（spec §8）。自定义 `third_party/mbedtls/include/mbedtls/config_rmt.h`，关闭 RSA / X.509 / PEM / CERTS / ARIA / CAMELLIA / DES / BLOWFISH / ARC4 / MD2 / MD4 / MD5 / SHA1 / SHA512 / RIPEMD160 / GENPRIME / DHM / ECDH / ECDSA 等。
-- **编译开关**：`-Os -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,-s`（MinGW Release），`/Os /Gy /GL /LTCG /OPT:REF /OPT:ICF /DEBUG:NONE`（MSVC Release）。
-- **运行时静态链接**：MinGW Release 链接时加 `-static -static-libgcc -static-libstdc++`。
-- **strip 符号**：`strip -s`（MinGW），`/DEBUG:NONE`（MSVC）。
-
-## 安全声明
-
-- 仅在公司内部受信任局域网中运行；远程设备 IP 直连 RemoteTool，不经过公网。
-- TLS-PSK client path 已完成（mbedTLS 瘦配置），**server-side TLS 未实现，当前构建为明文 TCP 链路**；Agent 当前不执行目标白名单。
-- **不要在生产环境使用当前的明文模式构建**；等 PSK 配对协议接通后再发布。
+首个正式版本只支持 TCP 与 IPv4（DNS 每次连接解析后按 IPv4 重新校验）。IPv6、UDP、
+Auto 路由、RemoteS 高可用、自动更新和 Linux/OpenWrt RemoteE 均不在首版范围内。

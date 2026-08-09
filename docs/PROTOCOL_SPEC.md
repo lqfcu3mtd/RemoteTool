@@ -1,5 +1,12 @@
 # Remote Maintenance Tunnel Protocol Specification
 
+> **适用范围（2026-08-09）：Legacy RMT/1 线协议参考。** 当前 Legacy 实现尚未完成
+> server-side TLS，实际链路仍为明文，只能在受信任网络测试。新 FRP 产品不会用 RMT/1
+> `SESSION_DATA` 承载业务流，也不会扩展现有 mbedTLS 2.28 PSK 作为新安全层；它使用独立的
+> 控制协议和 M/E 端到端安全网关。新边界见
+> [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)
+> 第 7～8 节；具体新线格式须等 `SecureChannel` 选型后另行冻结。
+
 版本：1.0  
 协议代号：RMT/1  
 状态：MVP冻结候选

@@ -1,6 +1,14 @@
 # FRP Runtime Foundation Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **执行状态（2026-08-09）：部分完成并已重排。** Tasks 1～6 已按
+> [Task 6 交接](../handoffs/2026-07-26-frp-runtime-foundation-task6.md) 完成并保留；Tasks 7～12
+> 暂停，不得从下方 Task 7 直接继续。先执行
+> [安全 FRP 产品路线图](2026-08-09-secure-frp-product-roadmap.md) 的发布护栏、
+> `SecureChannel` 选型和真实 Relay 纵向样机。前置阶段通过后，再按新版服务、审计、安全网关
+> 和构建树约束重新评审 Tasks 7～12。下方详细步骤是历史规划，不是当前执行授权。
+
+> 原计划中的逐 Task 执行与代理编排提示也已失效；任何后续执行以当前运行环境、用户授权和
+> 新版路线图为准。下方 checkbox 只保留历史追踪价值。
 
 **Goal:** 建立 RemoteM、RemoteS、RemoteE 共用的 FRP Runtime 基础：固定并构建 FRP v0.69.1、把受信二进制嵌入单 EXE、在产品私有目录安全释放和校验、受控管理子进程、生成严格配置、访问本机 Store API，并把产品/FRP 日志路由到有界 GUI 缓冲和可选文件。
 
