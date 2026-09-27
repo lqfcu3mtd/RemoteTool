@@ -3,7 +3,9 @@
 > **适用范围（2026-08-09）：Legacy 两端绿色目录参考。** 新产品不沿用“所有状态跟随 EXE
 > 目录”的模型。RemoteM 和便携 E/S 使用当前用户 LocalAppData，服务 E/S 使用 ProgramData
 > 与服务身份；产品意图、加密秘密和可重建 FRP 派生状态分离。当前不提前虚构新 JSON
-> schema，具体格式在服务/便携状态设计阶段冻结。边界见
+> schema。阶段 E 的当前用户长期身份和 Active/Pending binding 状态见
+> [产品身份与状态规格](PRODUCT_IDENTITY_SPEC.md)；服务身份、ProgramData 与 ACL 仍在阶段 G
+> 冻结。总体边界见
 > [FRP 三端产品架构 V2](superpowers/specs/2026-08-09-frp-three-tier-architecture-v2.md)
 > 第 11～13 节。
 

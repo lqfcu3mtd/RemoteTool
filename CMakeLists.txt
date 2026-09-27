@@ -100,6 +100,10 @@ add_library(rmt_core STATIC
     src/config/atomic_write.cpp
     src/config/config_schema.cpp
     src/config/config_loader.cpp
+    src/control/control_frame.cpp
+    src/control/pairing_control.cpp
+    src/control/request_ledger.cpp
+    src/control/secure_control_channel.cpp
     src/frp/frp_types.cpp
     src/frp/frp_manifest.cpp
     src/frp/embedded_runtime_manager.cpp
@@ -117,6 +121,13 @@ add_library(rmt_core STATIC
     src/frp/frp_process_supervisor.cpp
     src/frp/frp_store_models.cpp
     src/frp/relay_secure_gateway.cpp
+    src/authorization/frp_auth_plugin.cpp
+    src/authorization/relay_grant.cpp
+    src/authorization/windows_relay_crypto.cpp
+    src/identity/identity_binding.cpp
+    src/identity/identity_repository.cpp
+    src/identity/pairing_workflow.cpp
+    src/identity/windows_long_term_identity_provider.cpp
     src/security/target_whitelist.cpp
     src/security/dev_file_secret_store.cpp
     src/security/pairing_transcript.cpp
@@ -218,6 +229,61 @@ add_test(NAME frp_config_generator_test COMMAND frp_config_generator_test)
 add_executable(frp_store_models_test tests/unit/frp_store_models_test.cpp)
 target_link_libraries(frp_store_models_test PRIVATE rmt_core)
 add_test(NAME frp_store_models_test COMMAND frp_store_models_test)
+
+add_executable(control_frame_test tests/unit/control_frame_test.cpp)
+target_link_libraries(control_frame_test PRIVATE rmt_core)
+add_test(NAME control_frame_test COMMAND control_frame_test)
+
+add_executable(control_request_ledger_test
+    tests/unit/control_request_ledger_test.cpp)
+target_link_libraries(control_request_ledger_test PRIVATE rmt_core)
+add_test(NAME control_request_ledger_test COMMAND control_request_ledger_test)
+
+add_executable(relay_grant_test tests/unit/relay_grant_test.cpp)
+target_link_libraries(relay_grant_test PRIVATE rmt_core)
+add_test(NAME relay_grant_test COMMAND relay_grant_test)
+
+add_executable(frp_auth_plugin_test tests/unit/frp_auth_plugin_test.cpp)
+target_link_libraries(frp_auth_plugin_test PRIVATE rmt_core)
+add_test(NAME frp_auth_plugin_test COMMAND frp_auth_plugin_test)
+
+add_executable(frp_auth_plugin_loopback_test
+    tests/integration/frp_auth_plugin_loopback_test.cpp)
+target_link_libraries(frp_auth_plugin_loopback_test PRIVATE rmt_core)
+add_test(NAME frp_auth_plugin_loopback_test
+    COMMAND frp_auth_plugin_loopback_test)
+set_tests_properties(frp_auth_plugin_loopback_test PROPERTIES TIMEOUT 30)
+
+add_executable(windows_relay_crypto_test
+    tests/unit/windows_relay_crypto_test.cpp)
+target_link_libraries(windows_relay_crypto_test PRIVATE rmt_core)
+add_test(NAME windows_relay_crypto_test COMMAND windows_relay_crypto_test)
+
+add_executable(identity_binding_test tests/unit/identity_binding_test.cpp)
+target_link_libraries(identity_binding_test PRIVATE rmt_core)
+add_test(NAME identity_binding_test COMMAND identity_binding_test)
+
+add_executable(pairing_workflow_test tests/unit/pairing_workflow_test.cpp)
+target_link_libraries(pairing_workflow_test PRIVATE rmt_core)
+add_test(NAME pairing_workflow_test COMMAND pairing_workflow_test)
+
+add_executable(stage_e_pairing_loopback_test
+    tests/integration/stage_e_pairing_loopback_test.cpp)
+target_link_libraries(stage_e_pairing_loopback_test PRIVATE rmt_core)
+add_test(NAME stage_e_pairing_loopback_test
+    COMMAND stage_e_pairing_loopback_test)
+set_tests_properties(stage_e_pairing_loopback_test PROPERTIES TIMEOUT 90)
+
+add_executable(identity_repository_test
+    tests/unit/identity_repository_test.cpp)
+target_link_libraries(identity_repository_test PRIVATE rmt_core)
+add_test(NAME identity_repository_test COMMAND identity_repository_test)
+
+add_executable(windows_long_term_identity_provider_test
+    tests/unit/windows_long_term_identity_provider_test.cpp)
+target_link_libraries(windows_long_term_identity_provider_test PRIVATE rmt_core)
+add_test(NAME windows_long_term_identity_provider_test
+    COMMAND windows_long_term_identity_provider_test)
 
 add_executable(frp_admin_client_test tests/unit/frp_admin_client_test.cpp)
 target_link_libraries(frp_admin_client_test PRIVATE rmt_core)

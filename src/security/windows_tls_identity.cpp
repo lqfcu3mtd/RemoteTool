@@ -1,7 +1,9 @@
 #include "rmt/security/windows_tls_identity.h"
 
 #include <array>
+#include <algorithm>
 #include <cwchar>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -46,7 +48,8 @@ public:
 
 class KeyHandle {
 public:
-    KeyHandle() = default;
+    explicit KeyHandle(bool delete_on_close = true) noexcept
+        : delete_on_close_(delete_on_close) {}
     KeyHandle(const KeyHandle&) = delete;
     KeyHandle& operator=(const KeyHandle&) = delete;
     ~KeyHandle() {
@@ -55,8 +58,12 @@ public:
 
     void reset(NCRYPT_KEY_HANDLE replacement = 0) noexcept {
         if (value_ != 0) {
-            const SECURITY_STATUS status = NCryptDeleteKey(value_, 0);
-            if (status != ERROR_SUCCESS) {
+            if (delete_on_close_) {
+                const SECURITY_STATUS status = NCryptDeleteKey(value_, 0);
+                if (status != ERROR_SUCCESS) {
+                    NCryptFreeObject(value_);
+                }
+            } else {
                 NCryptFreeObject(value_);
             }
         }
@@ -75,6 +82,7 @@ public:
 
 private:
     NCRYPT_KEY_HANDLE value_ = 0;
+    bool delete_on_close_ = true;
 };
 
 class TemporaryKeyHandle {
@@ -241,15 +249,18 @@ std::optional<WindowsTlsIdentityError> generate_key_name(
 }
 
 std::optional<WindowsTlsIdentityError> create_persisted_key(
-    NCRYPT_PROV_HANDLE provider, KeyHandle& key, std::wstring& key_name) {
+    NCRYPT_PROV_HANDLE provider, KeyHandle& key, std::wstring& key_name,
+    DWORD export_policy = 0, bool generate_name = true) {
     constexpr std::size_t kMaxNameAttempts = 4;
     SECURITY_STATUS status = NTE_EXISTS;
     TemporaryKeyHandle created_key;
 
     for (std::size_t attempt = 0; attempt < kMaxNameAttempts; ++attempt) {
-        const auto random_error = generate_key_name(key_name);
-        if (random_error.has_value()) {
-            return random_error;
+        if (generate_name) {
+            const auto random_error = generate_key_name(key_name);
+            if (random_error.has_value()) {
+                return random_error;
+            }
         }
 
         status = NCryptCreatePersistedKey(
@@ -259,6 +270,11 @@ std::optional<WindowsTlsIdentityError> create_persisted_key(
             break;
         }
         created_key.value = 0;
+        if (!generate_name && status == NTE_EXISTS) {
+            return make_error(WindowsTlsIdentityErrorCode::KeyAlreadyExists,
+                              "Windows TLS identity key already exists",
+                              native_status(status));
+        }
         if (status != NTE_EXISTS) {
             return make_error(WindowsTlsIdentityErrorCode::KeyCreationFailed,
                               "Windows TLS identity key creation failed",
@@ -271,7 +287,6 @@ std::optional<WindowsTlsIdentityError> create_persisted_key(
                           native_status(status));
     }
 
-    DWORD export_policy = 0;
     status = NCryptSetProperty(
         created_key.value, NCRYPT_EXPORT_POLICY_PROPERTY,
         reinterpret_cast<PBYTE>(&export_policy), sizeof(export_policy),
@@ -311,6 +326,60 @@ std::optional<WindowsTlsIdentityError> create_persisted_key(
     key.reset(reopened);
 
     created_key.close_without_delete();
+    return std::nullopt;
+}
+
+char role_marker(PersistentIdentityRole role) noexcept {
+    switch (role) {
+        case PersistentIdentityRole::RemoteE: return 'e';
+        case PersistentIdentityRole::RemoteM: return 'm';
+        case PersistentIdentityRole::RemoteS: return 's';
+    }
+    return '\0';
+}
+
+std::optional<WindowsTlsIdentityError> validate_persistent_locator(
+    std::string_view locator, std::optional<PersistentIdentityRole> role,
+    std::wstring& key_name) {
+    constexpr std::string_view kPrefix = "rmt-id-v1-";
+    constexpr std::size_t kHexLength = 32;
+    const std::size_t expected_size = kPrefix.size() + 2U + kHexLength;
+    if (locator.size() != expected_size ||
+        locator.substr(0, kPrefix.size()) != kPrefix ||
+        locator[kPrefix.size() + 1U] != '-' ||
+        (locator[kPrefix.size()] != 'e' &&
+         locator[kPrefix.size()] != 'm' &&
+         locator[kPrefix.size()] != 's') ||
+        (role.has_value() && locator[kPrefix.size()] != role_marker(*role))) {
+        return make_error(WindowsTlsIdentityErrorCode::InvalidLocator,
+                          "Windows TLS identity locator is invalid");
+    }
+    for (std::size_t index = kPrefix.size() + 2U; index < locator.size();
+         ++index) {
+        const char value = locator[index];
+        if (!((value >= '0' && value <= '9') ||
+              (value >= 'a' && value <= 'f'))) {
+            return make_error(WindowsTlsIdentityErrorCode::InvalidLocator,
+                              "Windows TLS identity locator is invalid");
+        }
+    }
+
+    constexpr wchar_t kStoragePrefix[] = L"RemoteTool.Identity.v1.";
+    key_name.assign(kStoragePrefix);
+    key_name.reserve(key_name.size() + locator.size());
+    for (const char value : locator) {
+        key_name.push_back(static_cast<wchar_t>(value));
+    }
+    return std::nullopt;
+}
+
+std::optional<WindowsTlsIdentityError> validate_persistent_options(
+    PersistentIdentityOptions options) noexcept {
+    if (options.allow_encrypted_export &&
+        options.role == PersistentIdentityRole::RemoteE) {
+        return make_error(WindowsTlsIdentityErrorCode::KeyPolicyFailed,
+                          "RemoteE identity export policy is forbidden");
+    }
     return std::nullopt;
 }
 
@@ -517,8 +586,8 @@ std::optional<WindowsTlsIdentityError> validate_certificate_association(
     return std::nullopt;
 }
 
-std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
-                                                 TlsSpkiPin& pin) {
+std::optional<WindowsTlsIdentityError> encode_spki(
+    PCCERT_CONTEXT certificate, std::vector<std::uint8_t>& encoded) {
     DWORD encoded_size = 0;
     if (CryptEncodeObjectEx(
             X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
@@ -534,7 +603,7 @@ std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
             "Windows TLS identity SPKI size is invalid");
     }
 
-    std::vector<std::uint8_t> encoded(encoded_size);
+    encoded.resize(encoded_size);
     if (CryptEncodeObjectEx(
             X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO,
             &certificate->pCertInfo->SubjectPublicKeyInfo, 0, nullptr,
@@ -542,6 +611,20 @@ std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
         return make_error(
             WindowsTlsIdentityErrorCode::PublicKeyEncodingFailed,
             "Windows TLS identity SPKI encoding failed", GetLastError());
+    }
+
+    encoded.resize(encoded_size);
+    return std::nullopt;
+}
+
+std::optional<WindowsTlsIdentityError> sha256_bytes(
+    const std::uint8_t* input, std::size_t input_size,
+    std::uint8_t* output, std::size_t output_size) {
+    if ((input == nullptr && input_size != 0) || output == nullptr ||
+        output_size != kTlsSpkiPinSize ||
+        input_size > (std::numeric_limits<ULONG>::max)()) {
+        return make_error(WindowsTlsIdentityErrorCode::HashFailed,
+                          "Windows TLS identity SHA-256 input is invalid");
     }
 
     BCryptAlgorithmHandle algorithm;
@@ -571,7 +654,7 @@ std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
         reinterpret_cast<PUCHAR>(&hash_size), sizeof(hash_size), &result_size,
         0);
     if (status != 0 || result_size != sizeof(hash_size) ||
-        hash_size != pin.size()) {
+        hash_size != output_size) {
         return make_error(WindowsTlsIdentityErrorCode::HashFailed,
                           "Windows TLS identity SHA-256 length is invalid",
                           static_cast<std::uint32_t>(status));
@@ -587,10 +670,11 @@ std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
                           static_cast<std::uint32_t>(status));
     }
 
-    status = BCryptHashData(hash.value, encoded.data(), encoded_size, 0);
+    status = BCryptHashData(hash.value, const_cast<PUCHAR>(input),
+                            static_cast<ULONG>(input_size), 0);
     if (status == 0) {
-        status = BCryptFinishHash(hash.value, pin.data(),
-                                  static_cast<ULONG>(pin.size()), 0);
+        status = BCryptFinishHash(hash.value, output,
+                                  static_cast<ULONG>(output_size), 0);
     }
     if (status != 0) {
         return make_error(WindowsTlsIdentityErrorCode::HashFailed,
@@ -600,19 +684,29 @@ std::optional<WindowsTlsIdentityError> hash_spki(PCCERT_CONTEXT certificate,
     return std::nullopt;
 }
 
+std::optional<WindowsTlsIdentityError> hash_spki(
+    const std::vector<std::uint8_t>& encoded, TlsSpkiPin& pin) {
+    return sha256_bytes(encoded.data(), encoded.size(), pin.data(), pin.size());
+}
+
 }  // namespace
 
 struct WindowsTlsIdentity::Impl {
     PCCERT_CONTEXT certificate = nullptr;
     NCRYPT_KEY_HANDLE key = 0;
+    bool delete_key_on_destroy = true;
 
     ~Impl() {
         if (certificate != nullptr) {
             CertFreeCertificateContext(certificate);
         }
         if (key != 0) {
-            const SECURITY_STATUS status = NCryptDeleteKey(key, 0);
-            if (status != ERROR_SUCCESS) {
+            if (delete_key_on_destroy) {
+                const SECURITY_STATUS status = NCryptDeleteKey(key, 0);
+                if (status != ERROR_SUCCESS) {
+                    NCryptFreeObject(key);
+                }
+            } else {
                 NCryptFreeObject(key);
             }
         }
@@ -620,8 +714,13 @@ struct WindowsTlsIdentity::Impl {
 };
 
 WindowsTlsIdentity::WindowsTlsIdentity(std::unique_ptr<Impl> impl,
-                                       TlsSpkiPin pin) noexcept
-    : impl_(std::move(impl)), pin_(pin) {}
+                                       TlsSpkiPin pin,
+                                       std::vector<std::uint8_t> spki_der,
+                                       std::string persistent_locator) noexcept
+    : impl_(std::move(impl)),
+      pin_(pin),
+      spki_der_(std::move(spki_der)),
+      persistent_locator_(std::move(persistent_locator)) {}
 
 WindowsTlsIdentity::WindowsTlsIdentity(WindowsTlsIdentity&& other) noexcept =
     default;
@@ -661,8 +760,13 @@ WindowsTlsIdentity::CreateResult WindowsTlsIdentity::create() noexcept {
             return *error;
         }
 
+        std::vector<std::uint8_t> spki_der;
+        error = encode_spki(certificate.get(), spki_der);
+        if (error.has_value()) {
+            return *error;
+        }
         TlsSpkiPin pin{};
-        error = hash_spki(certificate.get(), pin);
+        error = hash_spki(spki_der, pin);
         if (error.has_value()) {
             return *error;
         }
@@ -670,7 +774,8 @@ WindowsTlsIdentity::CreateResult WindowsTlsIdentity::create() noexcept {
         auto impl = std::make_unique<Impl>();
         impl->certificate = certificate.release();
         impl->key = key.release();
-        return WindowsTlsIdentity(std::move(impl), pin);
+        return WindowsTlsIdentity(std::move(impl), pin,
+                                  std::move(spki_der));
     } catch (const std::bad_alloc&) {
         return make_error(WindowsTlsIdentityErrorCode::InternalError,
                           "Windows TLS identity allocation failed");
@@ -680,12 +785,348 @@ WindowsTlsIdentity::CreateResult WindowsTlsIdentity::create() noexcept {
     }
 }
 
+WindowsTlsIdentity::CreateResult WindowsTlsIdentity::create_persistent(
+    std::string_view locator, PersistentIdentityOptions options) noexcept {
+    try {
+        if (auto error = validate_persistent_options(options);
+            error.has_value()) {
+            return *error;
+        }
+        std::wstring key_name;
+        if (auto error = validate_persistent_locator(locator, options.role,
+                                                     key_name);
+            error.has_value()) {
+            return *error;
+        }
+        std::string locator_copy(locator);
+
+        ProviderHandle provider;
+        SECURITY_STATUS status = NCryptOpenStorageProvider(
+            &provider.value, MS_KEY_STORAGE_PROVIDER, 0);
+        if (status != ERROR_SUCCESS) {
+            return make_error(WindowsTlsIdentityErrorCode::ProviderOpenFailed,
+                              "Windows TLS identity provider open failed",
+                              native_status(status));
+        }
+
+        KeyHandle key(true);
+        const DWORD export_policy = options.allow_encrypted_export
+                                        ? NCRYPT_ALLOW_EXPORT_FLAG
+                                        : 0;
+        auto error = create_persisted_key(provider.value, key, key_name,
+                                          export_policy, false);
+        if (error.has_value()) {
+            return *error;
+        }
+
+        CertificateHandle certificate;
+        error = create_certificate(key.get(), key_name, certificate);
+        if (error.has_value()) {
+            return *error;
+        }
+        error = validate_certificate_association(certificate.get());
+        if (error.has_value()) {
+            return *error;
+        }
+
+        std::vector<std::uint8_t> spki_der;
+        error = encode_spki(certificate.get(), spki_der);
+        if (error.has_value()) {
+            return *error;
+        }
+        TlsSpkiPin pin{};
+        error = hash_spki(spki_der, pin);
+        if (error.has_value()) {
+            return *error;
+        }
+
+        auto impl = std::make_unique<Impl>();
+        impl->certificate = certificate.release();
+        impl->key = key.release();
+        impl->delete_key_on_destroy = false;
+        return WindowsTlsIdentity(std::move(impl), pin, std::move(spki_der),
+                                  std::move(locator_copy));
+    } catch (const std::bad_alloc&) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity allocation failed");
+    } catch (...) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity persistent creation failed");
+    }
+}
+
+WindowsTlsIdentity::CreateResult WindowsTlsIdentity::open_persistent(
+    std::string_view locator, PersistentIdentityOptions options) noexcept {
+    try {
+        if (auto error = validate_persistent_options(options);
+            error.has_value()) {
+            return *error;
+        }
+        std::wstring key_name;
+        if (auto error = validate_persistent_locator(locator, options.role,
+                                                     key_name);
+            error.has_value()) {
+            return *error;
+        }
+        std::string locator_copy(locator);
+
+        ProviderHandle provider;
+        SECURITY_STATUS status = NCryptOpenStorageProvider(
+            &provider.value, MS_KEY_STORAGE_PROVIDER, 0);
+        if (status != ERROR_SUCCESS) {
+            return make_error(WindowsTlsIdentityErrorCode::ProviderOpenFailed,
+                              "Windows TLS identity provider open failed",
+                              native_status(status));
+        }
+
+        NCRYPT_KEY_HANDLE opened = 0;
+        status = NCryptOpenKey(provider.value, &opened, key_name.c_str(), 0,
+                               NCRYPT_SILENT_FLAG);
+        if (status != ERROR_SUCCESS) {
+            return make_error(
+                status == NTE_BAD_KEYSET
+                    ? WindowsTlsIdentityErrorCode::KeyNotFound
+                    : WindowsTlsIdentityErrorCode::KeyOpenFailed,
+                "Windows TLS identity persistent key open failed",
+                native_status(status));
+        }
+        KeyHandle key(false);
+        key.reset(opened);
+
+        std::array<wchar_t, 64> algorithm{};
+        DWORD returned = 0;
+        status = NCryptGetProperty(
+            key.get(), NCRYPT_ALGORITHM_PROPERTY,
+            reinterpret_cast<PBYTE>(algorithm.data()),
+            static_cast<DWORD>(algorithm.size() * sizeof(wchar_t)), &returned,
+            0);
+        if (status != ERROR_SUCCESS ||
+            std::wcscmp(algorithm.data(), NCRYPT_ECDSA_P256_ALGORITHM) != 0) {
+            return make_error(WindowsTlsIdentityErrorCode::KeyPolicyFailed,
+                              "Windows TLS identity algorithm policy failed",
+                              native_status(status));
+        }
+        DWORD actual_export_policy = 0;
+        status = NCryptGetProperty(
+            key.get(), NCRYPT_EXPORT_POLICY_PROPERTY,
+            reinterpret_cast<PBYTE>(&actual_export_policy),
+            sizeof(actual_export_policy), &returned, 0);
+        const DWORD expected_export_policy = options.allow_encrypted_export
+                                                 ? NCRYPT_ALLOW_EXPORT_FLAG
+                                                 : 0;
+        if (status != ERROR_SUCCESS || returned != sizeof(DWORD) ||
+            actual_export_policy != expected_export_policy) {
+            return make_error(WindowsTlsIdentityErrorCode::KeyPolicyFailed,
+                              "Windows TLS identity export policy mismatch",
+                              native_status(status));
+        }
+        DWORD key_usage = 0;
+        status = NCryptGetProperty(
+            key.get(), NCRYPT_KEY_USAGE_PROPERTY,
+            reinterpret_cast<PBYTE>(&key_usage), sizeof(key_usage), &returned,
+            0);
+        if (status != ERROR_SUCCESS || returned != sizeof(DWORD) ||
+            key_usage != NCRYPT_ALLOW_SIGNING_FLAG) {
+            return make_error(WindowsTlsIdentityErrorCode::KeyPolicyFailed,
+                              "Windows TLS identity usage policy mismatch",
+                              native_status(status));
+        }
+
+        CertificateHandle certificate;
+        auto error = create_certificate(key.get(), key_name, certificate);
+        if (error.has_value()) {
+            return *error;
+        }
+        error = validate_certificate_association(certificate.get());
+        if (error.has_value()) {
+            return *error;
+        }
+        std::vector<std::uint8_t> spki_der;
+        error = encode_spki(certificate.get(), spki_der);
+        if (error.has_value()) {
+            return *error;
+        }
+        TlsSpkiPin pin{};
+        error = hash_spki(spki_der, pin);
+        if (error.has_value()) {
+            return *error;
+        }
+
+        auto impl = std::make_unique<Impl>();
+        impl->certificate = certificate.release();
+        impl->key = key.release();
+        impl->delete_key_on_destroy = false;
+        return WindowsTlsIdentity(std::move(impl), pin, std::move(spki_der),
+                                  std::move(locator_copy));
+    } catch (const std::bad_alloc&) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity allocation failed");
+    } catch (...) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity persistent open failed");
+    }
+}
+
+std::optional<WindowsTlsIdentityError>
+WindowsTlsIdentity::delete_persistent(std::string_view locator) noexcept {
+    try {
+        std::wstring key_name;
+        if (auto error = validate_persistent_locator(locator, std::nullopt,
+                                                     key_name);
+            error.has_value()) {
+            return error;
+        }
+        ProviderHandle provider;
+        SECURITY_STATUS status = NCryptOpenStorageProvider(
+            &provider.value, MS_KEY_STORAGE_PROVIDER, 0);
+        if (status != ERROR_SUCCESS) {
+            return make_error(WindowsTlsIdentityErrorCode::ProviderOpenFailed,
+                              "Windows TLS identity provider open failed",
+                              native_status(status));
+        }
+        NCRYPT_KEY_HANDLE key = 0;
+        status = NCryptOpenKey(provider.value, &key, key_name.c_str(), 0,
+                               NCRYPT_SILENT_FLAG);
+        if (status != ERROR_SUCCESS) {
+            return make_error(
+                status == NTE_BAD_KEYSET
+                    ? WindowsTlsIdentityErrorCode::KeyNotFound
+                    : WindowsTlsIdentityErrorCode::KeyOpenFailed,
+                "Windows TLS identity persistent key open failed",
+                native_status(status));
+        }
+        status = NCryptDeleteKey(key, 0);
+        if (status != ERROR_SUCCESS) {
+            NCryptFreeObject(key);
+            return make_error(WindowsTlsIdentityErrorCode::KeyDeleteFailed,
+                              "Windows TLS identity key deletion failed",
+                              native_status(status));
+        }
+        return std::nullopt;
+    } catch (const std::bad_alloc&) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity allocation failed");
+    } catch (...) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity deletion failed");
+    }
+}
+
 PCCERT_CONTEXT WindowsTlsIdentity::certificate() const noexcept {
     return impl_ != nullptr ? impl_->certificate : nullptr;
 }
 
 const TlsSpkiPin& WindowsTlsIdentity::spki_pin() const noexcept {
     return pin_;
+}
+
+const std::vector<std::uint8_t>& WindowsTlsIdentity::spki_der() const noexcept {
+    return spki_der_;
+}
+
+const std::string& WindowsTlsIdentity::persistent_locator() const noexcept {
+    return persistent_locator_;
+}
+
+WindowsTlsIdentity::SignResult WindowsTlsIdentity::sign_message_sha256(
+    const std::uint8_t* message, std::size_t message_size) const noexcept {
+    try {
+        if (impl_ == nullptr || impl_->key == 0 ||
+            (message == nullptr && message_size != 0)) {
+            return make_error(WindowsTlsIdentityErrorCode::SignatureFailed,
+                              "Windows TLS identity signing input is invalid");
+        }
+        std::array<std::uint8_t, kTlsSpkiPinSize> digest{};
+        if (auto error = sha256_bytes(message, message_size, digest.data(),
+                                      digest.size());
+            error.has_value()) {
+            return make_error(WindowsTlsIdentityErrorCode::SignatureFailed,
+                              "Windows TLS identity message hash failed",
+                              error->native_code);
+        }
+
+        DWORD signature_size = 0;
+        SECURITY_STATUS status = NCryptSignHash(
+            impl_->key, nullptr, digest.data(),
+            static_cast<DWORD>(digest.size()), nullptr, 0, &signature_size, 0);
+        if (status != ERROR_SUCCESS || signature_size != 64U) {
+            return make_error(WindowsTlsIdentityErrorCode::SignatureFailed,
+                              "Windows TLS identity signature sizing failed",
+                              native_status(status));
+        }
+        std::vector<std::uint8_t> signature(signature_size);
+        status = NCryptSignHash(
+            impl_->key, nullptr, digest.data(),
+            static_cast<DWORD>(digest.size()), signature.data(),
+            static_cast<DWORD>(signature.size()), &signature_size, 0);
+        if (status != ERROR_SUCCESS || signature_size != signature.size()) {
+            std::fill(signature.begin(), signature.end(), std::uint8_t{0});
+            return make_error(WindowsTlsIdentityErrorCode::SignatureFailed,
+                              "Windows TLS identity signing failed",
+                              native_status(status));
+        }
+        return signature;
+    } catch (const std::bad_alloc&) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity signing allocation failed");
+    } catch (...) {
+        return make_error(WindowsTlsIdentityErrorCode::InternalError,
+                          "Windows TLS identity signing failed");
+    }
+}
+
+bool WindowsTlsIdentity::verify_message_sha256(
+    const std::vector<std::uint8_t>& spki_der,
+    const std::uint8_t* message, std::size_t message_size,
+    const std::uint8_t* signature, std::size_t signature_size) noexcept {
+    if (spki_der.empty() || spki_der.size() > MAXDWORD ||
+        (message == nullptr && message_size != 0) || signature == nullptr ||
+        signature_size != 64U) {
+        return false;
+    }
+
+    CERT_PUBLIC_KEY_INFO* public_key_info = nullptr;
+    DWORD decoded_size = 0;
+    if (CryptDecodeObjectEx(
+            X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, spki_der.data(),
+            static_cast<DWORD>(spki_der.size()), CRYPT_DECODE_ALLOC_FLAG,
+            nullptr, &public_key_info, &decoded_size) == FALSE ||
+        public_key_info == nullptr) {
+        return false;
+    }
+
+    BCRYPT_KEY_HANDLE key = nullptr;
+    const BOOL imported = CryptImportPublicKeyInfoEx2(
+        X509_ASN_ENCODING, public_key_info, 0, nullptr, &key);
+    LocalFree(public_key_info);
+    if (imported == FALSE || key == nullptr) {
+        return false;
+    }
+
+    std::array<wchar_t, 64> algorithm{};
+    ULONG returned = 0;
+    NTSTATUS status = BCryptGetProperty(
+        key, BCRYPT_ALGORITHM_NAME,
+        reinterpret_cast<PUCHAR>(algorithm.data()),
+        static_cast<ULONG>(algorithm.size() * sizeof(wchar_t)), &returned, 0);
+    if (status != 0 ||
+        std::wcscmp(algorithm.data(), BCRYPT_ECDSA_P256_ALGORITHM) != 0) {
+        BCryptDestroyKey(key);
+        return false;
+    }
+
+    std::array<std::uint8_t, kTlsSpkiPinSize> digest{};
+    const auto hash_error = sha256_bytes(message, message_size, digest.data(),
+                                         digest.size());
+    if (hash_error.has_value()) {
+        BCryptDestroyKey(key);
+        return false;
+    }
+    status = BCryptVerifySignature(
+        key, nullptr, digest.data(), static_cast<ULONG>(digest.size()),
+        const_cast<PUCHAR>(signature), static_cast<ULONG>(signature_size), 0);
+    BCryptDestroyKey(key);
+    return status == 0;
 }
 
 WindowsTlsIdentity* windows_tls_identity_value(

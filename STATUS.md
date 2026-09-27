@@ -1,6 +1,6 @@
 # RemoteTool 开发状态
 
-- 更新日期：2026-08-10
+- 更新日期：2026-09-27
 - 当前分支：`codex/frp-runtime-foundation`
 - 事实来源：本文件是项目进度、已知限制和发布状态的唯一真实来源
 
@@ -8,9 +8,10 @@
 
 当前仓库可用于显式 Legacy `insecure-dev` 隧道回归和 FRP Runtime 基础开发，**不能安全
 发布或部署到公网**。默认与 Release 构建不再生成 Legacy GUI，正式发布入口也会在任何
-输出变更前拒绝；阶段 D 已把阶段 C SecureChannel 接入 M/E 等价安全网关，并完成严格 FRP
-配置、Store、Admin 和进程边界的本机代码与自动化，但真实 FRP STCP 运行受当前机器的
-Windows 防护、缺失 `frps`/Go 和测试证书阻断，长期密钥配对与 RemoteE 目标策略仍未完成。
+输出变更前拒绝；阶段 D 已把阶段 C SecureChannel 接入 M/E 等价安全网关。阶段 E 的长期
+身份、配对、RMC1 控制和 Relay grant 核心代码、自动化及 30 分钟组件稳定性门禁已完成；但
+还没有三角色应用接线，也没有真实 FRP STCP 运行。当前机器缺少 `frps`/Go 和测试证书，真实
+Relay E2E 仍为 `NOT RUN`；RemoteE 白名单/YOLO、服务模式和三角色产品尚未完成。
 
 RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 架构基线，但新的
 真实 Relay、身份控制协议、服务模式和三角色正式产品尚未完成。等价网关自动化通过不替代
@@ -22,11 +23,11 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
 |---|---|---|---|
 | Legacy 两端原型 | 仅显式 Debug `insecure-dev` 可用，安全发布不合格 | 带警告文件名/UI/启动确认的两个 Win32 GUI、RMT/1、TCP Session、Loopback 转发 | 不进入正式版本；只作迁移和等价回归参考 |
 | FRP Runtime 基础 Tasks 1～6 | 已实现 | 固定 FRP、类型边界、清单校验、私有目录、秘密存储、并发安全释放 | 真实产品链路尚未消费这些能力 |
-| 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 E～H 继续实现 |
+| 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 F～H 继续实现 |
 | 阶段 B：发布护栏/构建隔离 | 代码与自动化门禁已通过；Windows UI 人工检查未完成 | 默认/Release 无 Legacy 目标；Debug 显式开关、名称/UI/启动确认；发布拒绝保留旧 dist；独立构建树和工具链契约 | 完成 Windows 10/11/Server 2016 窗口警告人工检查；正式发布仍由后续安全门禁阻断 |
 | 阶段 C：SecureChannel | 本机代码与自动化完成；实机和独立密码学复核未完成 | 唯一栈为 Schannel/SSPI + CNG；TLS 1.2 ECDHE-ECDSA AES-GCM、双向证书/SPKI pin、RFC 5705 数字比较、有界异步生命周期和拒绝路径已形成窄样机 | Windows 10 ESU/LTSC、Windows 11、Server 2016 实机矩阵；独立密码学复核；Release 体积测量；接入阶段 D/E 产品链路 |
 | 阶段 D：Relay 纵向样机 | 本机代码与等价自动化完成；真实 FRP/抓包 NOT RUN | 严格 TOML/Store/Admin、受控 FRP 进程、M/E SPKI 固定网关、mapping/generation/连接上限、100 MiB/慢读/半关闭/拒绝路径；环境驱动真实 E2E | 在具备可执行 frpc/frps、测试 CA/证书和抓包条件的机器运行真实 STCP、监听面、重启与元数据门禁 |
-| 阶段 E：身份/控制/Relay 授权 | 未开始 | 协议职责和身份边界已定义 | M/E 与 M/S 配对、Relay grant、新控制协议、默认拒绝 |
+| 阶段 E：身份/控制/Relay 授权 | 核心代码、自动化与组件稳定性门禁完成；产品入口/角色工作流尚未接线 | 长期 CNG 身份、M/E 与 M/S 配对状态机、RMC1、Pending/Active binding、M 签 Relay grant、RemoteS 默认拒绝插件；FRP hooks 重新校验 binding/generation 与 grant 撤销；并发 challenge 单次消费、异常 worker 重启、配对请求幂等/冲突和会话绑定已覆盖 | 三角色产品入口/控制编排、真实 FRPS 端到端认证、运行时重启协调；真实 FRP 与产品接线的门禁见下方 `NOT RUN`；visitor/活动流吊销语义由阶段 F 定义 |
 | 阶段 F：目标白名单与 YOLO | 未开始 | RemoteE 最终授权语义已定义 | 多申请、审批、白名单、YOLO、吊销、过期与重放测试 |
 | 阶段 G：服务、本机边界与手动路由 | 未开始 | 便携/服务目录、SID 权限和手动路由已定义 | Windows Service、ACL IPC、SID、Direct/Relay、生命周期与故障测试 |
 | 阶段 H：三角色产品与发布工程 | 未开始 | 旧 Runtime Tasks 7～12 历史保留、门禁已定义 | 三角色单 EXE、真实内嵌 Runtime、30 分钟稳定性与正式外部门禁 |
@@ -70,6 +71,46 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
   `build/release` 与 `build/frp`；预设检查预期编译器并拒绝缓存错配。
 
 ## 最新验证证据
+
+### 2026-09-27：阶段 E 身份、配对、控制与 Relay 授权核心
+
+- 修复独立代码审查发现的四类问题：给一次性 possession challenge ledger 加锁并以并发测试证明
+  同一有效 proof 只能消费成功一次；FRP 插件 worker 异常退出后可直接安全重启；非法 `PairingKind`
+  在修改配对状态或生成长期密钥前被拒绝；配对 dispatcher 绑定 workflow session、缓存相同
+  request ID/请求内容的结果，并拒绝同 ID 不同内容。第二次只读独立审查未发现这些修复中的可确认
+  安全或正确性缺陷；同时记录未来 UI/其他线程必须把 workflow 操作序列化到同一执行上下文。
+- VS2022 x64 Developer 环境中，`cmake --build --preset windows-x64-debug --target
+  relay_grant_test pairing_workflow_test stage_e_pairing_loopback_test
+  frp_auth_plugin_loopback_test` 退出码 0；MSVC 定向 CTest 使用下面的 14 项正则，14 Passed、
+  0 Failed，退出码 0。
+- MinGW `cmake --build --preset dev-mingw --target control_frame_test
+  control_request_ledger_test relay_grant_test frp_auth_plugin_test
+  frp_auth_plugin_loopback_test windows_relay_crypto_test identity_binding_test
+  pairing_workflow_test stage_e_pairing_loopback_test identity_repository_test
+  windows_long_term_identity_provider_test pairing_transcript_test windows_tls_identity_test
+  secure_channel_loopback_test` 退出码 0；MinGW 定向 CTest 使用相同 14 项正则，14 Passed、
+  0 Failed，退出码 0。两套实际测试命令：
+
+  ```powershell
+  $pattern = '^(control_frame_test|control_request_ledger_test|relay_grant_test|frp_auth_plugin_test|frp_auth_plugin_loopback_test|windows_relay_crypto_test|identity_binding_test|pairing_workflow_test|stage_e_pairing_loopback_test|identity_repository_test|windows_long_term_identity_provider_test|pairing_transcript_test|windows_tls_identity_test|secure_channel_loopback_test)$'
+  ctest --preset windows-x64-debug -R $pattern --output-on-failure
+  ctest --preset dev-mingw -R $pattern --output-on-failure
+  ```
+
+  MinGW 测试前将 `D:\tools\mingw64\bin` 加入 `PATH` 以提供运行时 DLL。
+- `cmake --build --preset windows-x64-debug` 和 `cmake --build --preset dev-mingw` 完整构建均退出码
+  0。对应完整 CTest 各注册 53 项，均为 52 Passed、0 Failed、退出码 0；真实
+  `frp_stcp_relay_real_e2e_test` 1 项 Skipped，`multi_session_test` 1 项 Disabled / Not Run，均未计入
+  通过。总耗时分别为 40.35 秒、48.16 秒。
+- `tools\stage_e_stability.ps1 -DurationMinutes 30 -BuildTree .\build\msvc\x64-debug
+  -CTestPath 'D:\tools\mingw64\bin\ctest.exe'` 退出码 0：连续运行 1804 秒、268 轮、
+  3484 次测试通过、0 失败；8289 次进程工作集采样，观测峰值 13,242,368 字节。完整日志：
+  `build/msvc/x64-debug/stage_e_stability_4a57adf5625b4de28687ac56cea5ad7f.log`。此前为吸收审查
+  修复而中断的一轮在 191 个通过轮次后停止，不计入此次门禁结果。
+- `git diff --check` 退出码 0。此 soak 是核心组件循环，不代表三角色产品、真实 FRP 混合负载或
+  发布资格；这些仍需阶段 H 接线后的独立门禁。
+- 真实 FRP E2E 本次仍为 `NOT RUN`：当前机器没有可运行的 `frps`/Go 与测试 PKI，现有 FRP
+  可执行文件还受 Windows 应用控制阻止；Loopback 插件测试不能替代实际 FRPS。
 
 ### 2026-08-10：阶段 D 安全 FRP STCP Relay 纵向基础
 
@@ -195,11 +236,13 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
 ## 当前发布阻断项
 
 1. Legacy server-side TLS 缺失，当前公网链路为明文。
-2. 配对码仍是 UI/标识层行为，没有蓝牙式临时会话、双端数字确认和长期公钥绑定。
+2. 阶段 E 的蓝牙式临时会话、双端数字确认与长期公钥绑定已有核心组件和 Loopback 自动化，
+   但尚未接入 RemoteM/RemoteE/RemoteS 产品入口，也没有真实 FRPS 端到端验证。
 3. `target_policy` 未接入 Legacy Agent 运行路径，不能提供 RemoteE 最终目标授权。
 4. SecureChannel 已接入 M/E 等价业务网关，但尚未进入三角色产品或在真实 Direct/FRP STCP
    链路运行；目标 Windows 实机与独立密码学复核也未完成。
-5. 当前机器无法执行完整 FRP STCP；M/S 绑定和 M 签发的 E 中继授权尚未实现。
+5. 当前机器无法执行完整 FRP STCP；M/S 绑定和 M 签发的 E 中继授权核心已实现，但未接入产品
+   控制编排或真实 FRPS，不能视为已完成生产认证链路。
 6. RemoteE/RemoteS Windows Service、ACL IPC、服务身份状态目录和权限矩阵尚未实现。
 7. 三角色单 EXE、正式签名、Windows 实机矩阵、真实 FRP 128 并发和完整产品 30 分钟稳定性门禁未完成；正式
    发布入口因此稳定拒绝且不修改既有 `dist`。
@@ -208,10 +251,7 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
 
 ## 下一步
 
-按新版路线图执行阶段 E：
-
-1. 把 `device_id` 固定为可重复、可修改的显示名称，产品身份只使用长期公钥；
-2. 完成 RemoteM 发起、RemoteE 双端数字确认后才提交长期密钥的 M/E 配对；
-3. 完成 M/S 配对、RemoteM 签发且 RemoteS 严格验证的 RemoteE Relay grant；
-4. 建立与业务映射字节流完全分离的新控制协议，所有认证、代次、重放和授权失败默认拒绝；
-5. 保留阶段 D 环境驱动真实 STCP harness，外部前提恢复后补跑，不阻断仍可完成的 E～H 代码。
+按新版路线图进入阶段 F：实现由 RemoteE 最终执行的目标放行申请、持久白名单、仅限本机开启的
+YOLO、DNS→IPv4 每连接重检和普通/强制吊销；保持每个目标连接默认拒绝，并为策略、重放、过期、
+拒绝及活动连接生命周期增加自动化。真实 FRP STCP harness 在外部前提具备后补跑，不阻断可完成
+的阶段 F～H。

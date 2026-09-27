@@ -124,6 +124,37 @@
   端口、映射显示名、申请理由或白名单。固定上游必然暴露 hostname、OS、arch、FRP version、
   STCP secret 和流量时序，该已知元数据不得被误报为隐藏。
 
+### 2.7 阶段 E 身份、控制与 Relay 授权门禁
+
+- 长期 CNG 身份覆盖 create/open/delete、重启后 SPKI 稳定、ECDSA 签验、wrong key/篡改、
+  角色化 locator、RemoteE 不可导出及未绑定失败密钥清理；不得使用开发文件密钥 fallback。
+- M/E 与 M/S 均以真实 Pairing SecureChannel 执行 exporter 六位数字比较；E/S 只有本机确认后
+  才生成长期密钥。覆盖错误数字、拒绝、超时、取消、claim race、同名异 key 和 transcript/
+  proof 篡改。
+- binding repository 严格拒绝未知/重复/错误 schema、DER/pin 或 locator/key 不匹配、损坏状态
+  与原子写失败；Pending 不得进入认证查询。双端 durable-ready 前失败必须保持双方不可用，
+  Active 后重启应能重开同一身份。
+- RMC1 覆盖逐字节分片、多帧合并、最大帧/队列、非法 UTF-8/JSON、未知 version/type/flags、
+  控制连接出现 mapping/business 数据、读写/取消/关闭竞态和回调至多一次。配对消息必须使用
+  产品 codec/dispatcher，不得由测试直接调用状态机来替代线协议。
+- Relay grant 覆盖确定性 wire roundtrip、每字段篡改、wrong M/E/S/namespace/scope/generation、
+  nbf/expiry、签名错误、subject DER/pin 不一致、吊销状态不可用与 possession proof 重放。
+- FRP 授权插件真实回环 HTTP 覆盖 M/E Login、E STCP NewProxy、NewWorkConn、授权 run 生命周期、
+  401/畸形 framing/未知字段/跨 namespace/非 STCP/过期/重放/default-deny；监听只允许回环，
+  请求、响应、错误和日志不得包含 grant、challenge、proof 或完整公钥材料。E 登录后切换吊销
+  状态或 M/S binding generation 必须使后续 NewProxy/NewWorkConn fail-closed；有效新挑战可以
+  恢复过期/未知 run，但必须由服务端分配新 run ID。
+- challenge ledger 并发消费同一 proof 必须恰有一次成功，其余请求为未知/已消费拒绝；插件依赖
+  抛异常导致 worker 退出后可直接重启，不要求调用方先显式 stop；非法 pairing kind 不改变 workflow
+  状态且不生成密钥；dispatcher 错误 session 不污染当前配对、相同 request ID/内容返回缓存结果、
+  同 ID 不同内容返回冲突。
+- MSVC 与 MinGW 使用独立构建树运行定向测试、完整构建与完整 CTest。真实 FRP 因应用控制、
+  缺失 `frps`/Go 或测试 PKI 无法运行时必须记录 Skip 77/`NOT RUN`，不得由 loopback 替代。
+- 阶段结束执行 `tools/stage_e_stability.ps1`：连续 30 分钟重复运行身份/控制/plugin/网关
+  的 13 项定向单元与 loopback 套件，记录轮数、测试数量、退出码、失败数和测试进程工作集
+  采样；这是自动化组件 soak，不等价于尚未接入产品的三角色混合会话负载。阶段 H 产品接线后，
+  另需执行真实三角色/FRP 混合运行门禁；8 小时测试仍为可选。
+
 > 下方第 3～15 节是 Legacy RMT/1 的详细回归清单。行为仍存在时继续测试；被新数据面取代
 > 后不得用这些测试推导 FRP V2 已通过。
 

@@ -1,7 +1,7 @@
 # RemoteTool FRP Relay 纵向规格
 
 版本：1
-状态：阶段 D 本机代码与等价自动化完成；真实 FRP 运行依赖环境门禁
+状态：阶段 D 本机代码与等价自动化完成；阶段 E 增加产品授权插件；真实 FRP 运行依赖环境门禁
 更新日期：2026-08-10
 
 ## 1. 范围与信任边界
@@ -31,7 +31,8 @@ FRP 不直接连接现场目标。RemoteE STCP `localIP` / `localPort` 只能指
 ## 2. 监听面
 
 - RemoteS 对非回环地址只允许 `bindPort` 一个 TCP 监听；阶段 D 不启用 KCP、QUIC、HTTP(S)
-  vhost、TCP mux、SSH gateway、plugin 或 Prometheus。
+  vhost、TCP mux、SSH gateway 或 Prometheus。阶段 E 只增加一个固定产品授权 HTTP plugin，
+  plugin server 必须监听 `127.0.0.1`，不增加公网监听。
 - RemoteS Admin 若启用，只能监听 `127.0.0.1`；`proxyBindAddr` 必须显式为
   `127.0.0.1`。STCP 本身不申请业务监听端口。
 - RemoteM / RemoteE 的 Admin、Store、visitor、用户网关和 E 网关均只能监听
@@ -73,6 +74,26 @@ webServer.user = "<opaque random user>"
 webServer.password = "<high entropy password>"
 enablePrometheus = false
 ```
+
+阶段 E 在上述固定基线后只允许生成以下插件段；端口必须与其他回环管理端口不同：
+
+```toml
+[[httpPlugins]]
+name = "remotetool-relay-authorizer"
+addr = "127.0.0.1:<authorization plugin port>"
+path = "/frp-auth"
+ops = ["Login", "NewProxy", "NewWorkConn"]
+```
+
+不得表达第二个插件、非回环地址、任意 path/ops、外部命令或用户提供的插件名称。完整的
+grant、challenge、FRP user/proxy 命名与默认拒绝语义见
+[RMC1 产品控制协议](CONTROL_PROTOCOL_SPEC.md)。
+
+当前授权 run 对 E grant 的重新校验发生在 Login、NewProxy 与 NewWorkConn。固定 ops 不包含
+NewUserConn/Ping，且 FRPS 会预建 work-connection 池；因此撤销可阻止后续授权 hook，但不会
+清空已分配 worker 或结束现有 visitor 流。阶段 F 在定义并测试吊销语义前，不得声称“即时
+撤销”；若要求拒绝每个后续 visitor，必须经产品审查后扩展固定 hook 集合。RemoteM 默认
+900 秒仅限制 run 授权记录复用，不是 FRP 在线 control session 的强制时限。
 
 证书、私钥、CA 与 token 路径字段缺失必须在生成时拒绝。每个进程的四个实际文件必须在
 Supervisor 调用 verifier 前作为绝对普通文件打开，逐级拒绝 reparse，按 volume/file index

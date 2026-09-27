@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -23,7 +24,10 @@
 namespace {
 
 using rmt::security::TlsSpkiPin;
+using rmt::security::PersistentIdentityOptions;
+using rmt::security::PersistentIdentityRole;
 using rmt::security::WindowsTlsIdentity;
+using rmt::security::WindowsTlsIdentityError;
 using rmt::security::WindowsTlsIdentityErrorCode;
 using rmt::security::constant_time_equal_spki_pin;
 using rmt::security::windows_tls_identity_error;
@@ -39,6 +43,8 @@ static_assert(static_cast<int>(
                   WindowsTlsIdentityErrorCode::ProviderOpenFailed) == 1);
 static_assert(static_cast<int>(WindowsTlsIdentityErrorCode::InternalError) ==
               12);
+static_assert(static_cast<int>(WindowsTlsIdentityErrorCode::SignatureFailed) ==
+              17);
 
 class AcquiredPrivateKey {
 public:
@@ -411,12 +417,232 @@ void run_raii_test() {
     CertFreeCertificateContext(retained_certificate);
 }
 
+std::string make_locator(char role) {
+    std::array<std::uint8_t, 16> random{};
+    RMT_CHECK(BCryptGenRandom(nullptr, random.data(),
+                             static_cast<ULONG>(random.size()),
+                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0);
+    constexpr char kHex[] = "0123456789abcdef";
+    std::string locator = "rmt-id-v1-";
+    locator.push_back(role);
+    locator.push_back('-');
+    for (const std::uint8_t value : random) {
+        locator.push_back(kHex[value >> 4U]);
+        locator.push_back(kHex[value & 0x0fU]);
+    }
+    return locator;
+}
+
+DWORD export_policy(PCCERT_CONTEXT certificate) {
+    AcquiredPrivateKey key;
+    RMT_CHECK(acquire_private_key(certificate, key));
+    if (key.value == 0) {
+        return ~DWORD{0};
+    }
+    DWORD policy = ~DWORD{0};
+    DWORD returned = 0;
+    RMT_CHECK(NCryptGetProperty(
+                  static_cast<NCRYPT_KEY_HANDLE>(key.value),
+                  NCRYPT_EXPORT_POLICY_PROPERTY,
+                  reinterpret_cast<PBYTE>(&policy), sizeof(policy), &returned,
+                  0) == ERROR_SUCCESS);
+    RMT_CHECK(returned == sizeof(policy));
+    return policy;
+}
+
+void run_persistent_identity_tests() {
+    const std::string locator = make_locator('e');
+    PersistentIdentityOptions options{};
+    options.role = PersistentIdentityRole::RemoteE;
+    (void)WindowsTlsIdentity::delete_persistent(locator);
+
+    TlsSpkiPin original_pin{};
+    std::vector<std::uint8_t> original_spki;
+    constexpr std::array<std::uint8_t, 9> kMessage = {
+        'p', 'a', 'i', 'r', '-', 'm', 'e', '-', 'e'};
+    std::vector<std::uint8_t> signature;
+    {
+        auto result = WindowsTlsIdentity::create_persistent(locator, options);
+        print_creation_error(result);
+        WindowsTlsIdentity* identity = windows_tls_identity_value(result);
+        RMT_CHECK(identity != nullptr);
+        if (identity == nullptr) {
+            return;
+        }
+        RMT_CHECK(identity->persistent_locator() == locator);
+        RMT_CHECK(!identity->spki_der().empty());
+        RMT_CHECK(export_policy(identity->certificate()) == 0);
+        original_pin = identity->spki_pin();
+        original_spki = identity->spki_der();
+
+        auto sign_result = identity->sign_message_sha256(
+            kMessage.data(), kMessage.size());
+        auto* signed_bytes =
+            std::get_if<std::vector<std::uint8_t>>(&sign_result);
+        RMT_CHECK(signed_bytes != nullptr);
+        if (signed_bytes != nullptr) {
+            signature = *signed_bytes;
+            RMT_CHECK(signature.size() == 64);
+            RMT_CHECK(WindowsTlsIdentity::verify_message_sha256(
+                original_spki, kMessage.data(), kMessage.size(),
+                signature.data(), signature.size()));
+        }
+
+        auto duplicate = WindowsTlsIdentity::create_persistent(locator,
+                                                                options);
+        const auto* duplicate_error = windows_tls_identity_error(duplicate);
+        RMT_CHECK(duplicate_error != nullptr);
+        if (duplicate_error != nullptr) {
+            RMT_CHECK(duplicate_error->code ==
+                      WindowsTlsIdentityErrorCode::KeyAlreadyExists);
+        }
+    }
+
+    // Destruction closes the handle but deliberately leaves a persistent key.
+    {
+        auto reopened_result =
+            WindowsTlsIdentity::open_persistent(locator, options);
+        print_creation_error(reopened_result);
+        WindowsTlsIdentity* reopened =
+            windows_tls_identity_value(reopened_result);
+        RMT_CHECK(reopened != nullptr);
+        if (reopened != nullptr) {
+            RMT_CHECK(reopened->spki_pin() == original_pin);
+            RMT_CHECK(reopened->spki_der() == original_spki);
+            RMT_CHECK(WindowsTlsIdentity::verify_message_sha256(
+                reopened->spki_der(), kMessage.data(), kMessage.size(),
+                signature.data(), signature.size()));
+
+            auto tampered_message = kMessage;
+            tampered_message.back() ^= 1U;
+            RMT_CHECK(!WindowsTlsIdentity::verify_message_sha256(
+                reopened->spki_der(), tampered_message.data(),
+                tampered_message.size(), signature.data(), signature.size()));
+            auto tampered_signature = signature;
+            tampered_signature.front() ^= 1U;
+            RMT_CHECK(!WindowsTlsIdentity::verify_message_sha256(
+                reopened->spki_der(), kMessage.data(), kMessage.size(),
+                tampered_signature.data(), tampered_signature.size()));
+            RMT_CHECK(!WindowsTlsIdentity::verify_message_sha256(
+                reopened->spki_der(), kMessage.data(), kMessage.size(),
+                signature.data(), signature.size() - 1U));
+        }
+    }
+
+    const std::string other_locator = make_locator('e');
+    (void)WindowsTlsIdentity::delete_persistent(other_locator);
+    {
+        auto other_result =
+            WindowsTlsIdentity::create_persistent(other_locator, options);
+        WindowsTlsIdentity* other = windows_tls_identity_value(other_result);
+        RMT_CHECK(other != nullptr);
+        if (other != nullptr) {
+            RMT_CHECK(!WindowsTlsIdentity::verify_message_sha256(
+                other->spki_der(), kMessage.data(), kMessage.size(),
+                signature.data(), signature.size()));
+        }
+    }
+    RMT_CHECK(!WindowsTlsIdentity::delete_persistent(other_locator).has_value());
+
+    RMT_CHECK(!WindowsTlsIdentity::delete_persistent(locator).has_value());
+    auto missing = WindowsTlsIdentity::open_persistent(locator, options);
+    const auto* missing_error = windows_tls_identity_error(missing);
+    RMT_CHECK(missing_error != nullptr);
+    if (missing_error != nullptr) {
+        RMT_CHECK(missing_error->code ==
+                  WindowsTlsIdentityErrorCode::KeyNotFound);
+    }
+}
+
+void run_locator_and_policy_tests() {
+    PersistentIdentityOptions e_options{};
+    e_options.role = PersistentIdentityRole::RemoteE;
+    const std::array<std::string, 7> invalid = {
+        "", "display-name", "rmt-id-v1-e-0123",
+        "rmt-id-v1-e-0123456789abcdef0123456789abcdeF",
+        "rmt-id-v1-x-0123456789abcdef0123456789abcdef",
+        "rmt-id-v1-e-0123456789abcdef0123456789abcdeg",
+        "rmt-id-v1-e-0123456789abcdef0123456789abcdef-extra"};
+    for (const auto& locator : invalid) {
+        auto result = WindowsTlsIdentity::open_persistent(locator, e_options);
+        const auto* error = windows_tls_identity_error(result);
+        RMT_CHECK(error != nullptr);
+        if (error != nullptr) {
+            RMT_CHECK(error->code == WindowsTlsIdentityErrorCode::InvalidLocator);
+        }
+    }
+
+    e_options.allow_encrypted_export = true;
+    auto forbidden = WindowsTlsIdentity::create_persistent(make_locator('e'),
+                                                            e_options);
+    const auto* forbidden_error = windows_tls_identity_error(forbidden);
+    RMT_CHECK(forbidden_error != nullptr);
+    if (forbidden_error != nullptr) {
+        RMT_CHECK(forbidden_error->code ==
+                  WindowsTlsIdentityErrorCode::KeyPolicyFailed);
+    }
+
+    PersistentIdentityOptions m_options{};
+    m_options.role = PersistentIdentityRole::RemoteM;
+    const std::string m_locator = make_locator('m');
+    (void)WindowsTlsIdentity::delete_persistent(m_locator);
+    auto default_m = WindowsTlsIdentity::create_persistent(m_locator,
+                                                           m_options);
+    WindowsTlsIdentity* default_m_identity =
+        windows_tls_identity_value(default_m);
+    RMT_CHECK(default_m_identity != nullptr);
+    if (default_m_identity != nullptr) {
+        RMT_CHECK(export_policy(default_m_identity->certificate()) == 0);
+    }
+    default_m = WindowsTlsIdentityError{};
+    RMT_CHECK(!WindowsTlsIdentity::delete_persistent(m_locator).has_value());
+
+    const std::string export_locator = make_locator('m');
+    m_options.allow_encrypted_export = true;
+    auto export_m = WindowsTlsIdentity::create_persistent(export_locator,
+                                                          m_options);
+    WindowsTlsIdentity* export_identity = windows_tls_identity_value(export_m);
+    RMT_CHECK(export_identity != nullptr);
+    if (export_identity != nullptr) {
+        RMT_CHECK(export_policy(export_identity->certificate()) ==
+                  NCRYPT_ALLOW_EXPORT_FLAG);
+    }
+    export_m = WindowsTlsIdentityError{};
+
+    PersistentIdentityOptions strict_m{};
+    strict_m.role = PersistentIdentityRole::RemoteM;
+    auto mismatch = WindowsTlsIdentity::open_persistent(export_locator,
+                                                         strict_m);
+    const auto* mismatch_error = windows_tls_identity_error(mismatch);
+    RMT_CHECK(mismatch_error != nullptr);
+    if (mismatch_error != nullptr) {
+        RMT_CHECK(mismatch_error->code ==
+                  WindowsTlsIdentityErrorCode::KeyPolicyFailed);
+    }
+    auto correct = WindowsTlsIdentity::open_persistent(export_locator,
+                                                        m_options);
+    RMT_CHECK(windows_tls_identity_value(correct) != nullptr);
+    correct = WindowsTlsIdentityError{};
+    RMT_CHECK(!WindowsTlsIdentity::delete_persistent(export_locator).has_value());
+
+    auto role_mismatch = WindowsTlsIdentity::open_persistent(
+        make_locator('m'), PersistentIdentityOptions{});
+    const auto* role_error = windows_tls_identity_error(role_mismatch);
+    RMT_CHECK(role_error != nullptr);
+    if (role_error != nullptr) {
+        RMT_CHECK(role_error->code ==
+                  WindowsTlsIdentityErrorCode::InvalidLocator);
+    }
+}
+
 }  // namespace
 
 int main() {
     run_pin_comparison_tests();
     run_identity_tests();
     run_raii_test();
+    run_persistent_identity_tests();
+    run_locator_and_policy_tests();
 
     auto& context = rmt::test::ctx();
     std::printf("windows_tls_identity_test: %d passed, %d failed\n",

@@ -8,7 +8,8 @@
 > 第 7～8 节；安全字节流已由 [SecureChannel 规格](SECURE_CHANNEL_SPEC.md) 冻结为
 > Schannel TLS 1.2 + ECDSA P-256 mTLS/SPKI pin；阶段 D 的 STCP、mapping-open/ACK、
 > 配置、管理面和生命周期见 [FRP Relay 规格](FRP_RELAY_SPEC.md)。阶段 E 的独立控制线格式
-> 仍未冻结，不能把下文 RMT/1 消息复用于新产品。
+> 已冻结为 [RMC1 产品控制协议](CONTROL_PROTOCOL_SPEC.md)；不能把下文 RMT/1 消息复用于
+> 新产品。
 
 版本：1.0  
 协议代号：RMT/1  

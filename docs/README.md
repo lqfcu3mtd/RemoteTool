@@ -12,9 +12,11 @@
    实施顺序、失败行为和阶段门禁。
 4. [SecureChannel 规格](SECURE_CHANNEL_SPEC.md)：TLS、SPKI pin、配对数字和异步生命周期。
 5. [FRP Relay 纵向规格](FRP_RELAY_SPEC.md)：STCP 配置、Store、网关、监听和进程合同。
-6. [TEST_PLAN.md](TEST_PLAN.md)：Legacy 测试清单及 FRP V2 新门禁。
-7. [CODING_STANDARDS.md](CODING_STANDARDS.md)：C++、分层、并发、验证和提交约定。
-8. [ENVIRONMENT.md](ENVIRONMENT.md) 与 [INSTALL.md](INSTALL.md)：工具链和环境准备。
+6. [RMC1 产品控制协议](CONTROL_PROTOCOL_SPEC.md)：配对控制、幂等、Relay grant 和 FRP 授权。
+7. [产品身份与状态规格](PRODUCT_IDENTITY_SPEC.md)：长期 CNG 身份与 Active/Pending binding。
+8. [TEST_PLAN.md](TEST_PLAN.md)：Legacy 测试清单及 FRP V2 新门禁。
+9. [CODING_STANDARDS.md](CODING_STANDARDS.md)：C++、分层、并发、验证和提交约定。
+10. [ENVIRONMENT.md](ENVIRONMENT.md) 与 [INSTALL.md](INSTALL.md)：工具链和环境准备。
 
 ## 文档适用范围
 
@@ -25,6 +27,8 @@
 | 安全 FRP 产品路线图 | 当前路线 | 阶段 A～I 的顺序与验收，不是已完成清单 |
 | `SECURE_CHANNEL_SPEC.md` | 当前组件规范 | 阶段 C TLS、安全身份、数字比较和生命周期合同 |
 | `FRP_RELAY_SPEC.md` | 当前组件规范 | 阶段 D FRP 配置、STCP Store、安全网关和进程合同 |
+| `CONTROL_PROTOCOL_SPEC.md` | 当前组件规范 | 阶段 E RMC1 配对、控制、grant 和 FRP 授权合同 |
+| `PRODUCT_IDENTITY_SPEC.md` | 当前组件规范 | 阶段 E 长期身份、binding 与持久化合同 |
 | `TEST_PLAN.md` | 当前测试入口 | V2 门禁 + 保留的 Legacy 组件测试 |
 | `DEVELOPMENT_SPEC.md` | Legacy 参考 | 旧 RemoteTool/Agent 两端 MVP 产品范围 |
 | `PROTOCOL_SPEC.md` | Legacy 参考 | 旧 RMT/1 帧、消息和 Session 状态机 |

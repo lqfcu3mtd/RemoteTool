@@ -1,5 +1,6 @@
 #include "rmt/frp/frp_config_generator.h"
 
+#include <algorithm>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -86,6 +87,17 @@ bool is_valid_identifier(std::string_view text) noexcept {
 
 bool is_valid_opaque_client_id(std::string_view text) noexcept {
     return text.size() >= 32 && is_valid_identifier(text);
+}
+
+bool is_base64url_without_padding(std::string_view text,
+                                  std::size_t maximum_size) noexcept {
+    if (text.empty() || text.size() > maximum_size) {
+        return false;
+    }
+    return std::all_of(text.begin(), text.end(), [](char character) {
+        return is_ascii_alphanumeric(character) || character == '-' ||
+               character == '_';
+    });
 }
 
 bool is_valid_admin_password(std::string_view text) noexcept {
@@ -300,6 +312,22 @@ FrpResult<std::string> generate_frpc_toml(const FrpcBaseConfig& config) {
     if (!is_valid_dns_name(config.tls_files.server_name)) {
         return invalid_argument("TLS server name must be a valid DNS name");
     }
+    if (config.relay_authorization.has_value()) {
+        const auto& authorization = *config.relay_authorization;
+        const bool grant_valid =
+            authorization.role == FrpcRelayAuthorizationRole::RemoteM
+                ? authorization.grant_base64url.empty()
+                : is_base64url_without_padding(
+                      authorization.grant_base64url, 16U * 1024U);
+        if (!grant_valid ||
+            !is_base64url_without_padding(
+                authorization.challenge_base64url, 1024U) ||
+            !is_base64url_without_padding(
+                authorization.possession_proof_base64url, 2048U)) {
+            return invalid_argument(
+                "frpc relay authorization metadata is invalid");
+        }
+    }
     const auto tls_paths = collect_tls_paths(config.tls_files);
     if (const auto* error = frp_error(tls_paths)) {
         return *error;
@@ -332,6 +360,25 @@ FrpResult<std::string> generate_frpc_toml(const FrpcBaseConfig& config) {
                  config.admin_password);
     append_token_file(output, *frp_value(token));
     output << "store.path = " << toml_quote(*frp_value(store)) << '\n';
+    if (config.relay_authorization.has_value()) {
+        const auto& authorization = *config.relay_authorization;
+        output << "metadatas.rmtRole = "
+               << toml_quote(
+                      authorization.role ==
+                              FrpcRelayAuthorizationRole::RemoteM
+                          ? "remote_m"
+                          : "remote_e")
+               << '\n';
+        if (authorization.role == FrpcRelayAuthorizationRole::RemoteE) {
+            output << "metadatas.rmtGrant = "
+                   << toml_quote(authorization.grant_base64url) << '\n';
+        }
+        output << "metadatas.rmtChallenge = "
+               << toml_quote(authorization.challenge_base64url) << '\n'
+               << "metadatas.rmtProof = "
+               << toml_quote(authorization.possession_proof_base64url)
+               << '\n';
+    }
     return output.str();
 }
 
@@ -359,6 +406,20 @@ FrpResult<std::string> generate_frps_toml(const FrpsBaseConfig& config) {
         config.bind_addr == "127.0.0.1") {
         return invalid_argument("frps public and admin ports must be distinct");
     }
+    if (config.authorization_plugin.has_value()) {
+        const auto plugin_port =
+            config.authorization_plugin->loopback_port;
+        if (!is_valid_port(plugin_port)) {
+            return invalid_argument(
+                "frps authorization plugin port must be in range 1..65535");
+        }
+        if (plugin_port == config.admin_port ||
+            (plugin_port == config.bind_port &&
+             config.bind_addr == "127.0.0.1")) {
+            return invalid_argument(
+                "frps authorization plugin port must be distinct");
+        }
+    }
     const auto tls_paths = collect_tls_paths(config.tls_files);
     if (const auto* error = frp_error(tls_paths)) {
         return *error;
@@ -383,6 +444,14 @@ FrpResult<std::string> generate_frps_toml(const FrpsBaseConfig& config) {
     append_admin(output, config.admin_port, config.admin_user,
                  config.admin_password);
     append_token_file(output, *frp_value(token));
+    if (config.authorization_plugin.has_value()) {
+        output << "[[httpPlugins]]\n"
+               << "name = \"remotetool-relay-authorizer\"\n"
+               << "addr = \"127.0.0.1:"
+               << config.authorization_plugin->loopback_port << "\"\n"
+               << "path = \"/frp-auth\"\n"
+               << "ops = [\"Login\", \"NewProxy\", \"NewWorkConn\"]\n";
+    }
     return output.str();
 }
 

@@ -5,8 +5,11 @@ RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，�
 授权的 TCP 目标提供端到端保护。
 
 > **当前仓库还不是安全发布版本。** 阶段 D 已增加严格 FRP 配置/Store/Admin/进程边界和
-> RemoteM/RemoteE SecureChannel 网关等价数据面，但本机缺少可执行的完整 FRP/证书前提，
-> 真实 STCP 纵向运行仍是 `NOT RUN`；长期密钥配对、Relay grant 和目标策略也尚未完成。
+> RemoteM/RemoteE SecureChannel 网关等价数据面；阶段 E 已形成可独立测试的长期身份、配对、
+> 独立控制协议与 Relay grant 核心组件，定向/全量自动化和 30 分钟组件稳定性测试已通过；但
+> 尚未接入三角色产品入口和真实 FRPS 运行链路。本机
+> 缺少完整 FRP/证书前提，真实 STCP 纵向运行仍是
+> `NOT RUN`；目标白名单/YOLO、服务模式和三角色产品尚未完成。
 > 现有 `remote_tool` / `agent_windows` 仍是 Legacy 明文 TCP，只能在受信任网络用于迁移对照，
 > 不得部署到公网或描述为生产可用。当前事实以
 > [STATUS.md](STATUS.md) 为准。
@@ -17,12 +20,14 @@ RemoteE 三个角色组成，在 Direct 或经 FRP Relay 的网络路径上，�
 |---|---|
 | Legacy 两端原型 | TCP 转发、GUI 和 Loopback 测试可用；安全发布不合格 |
 | FRP Runtime 基础 | 原计划 Tasks 1～6 已实现；Tasks 7～12 已暂停并等待重排 |
-| FRP 三端产品 V2 | 阶段 B/C 已提交；阶段 D 本机代码、等价自动化和 30 分钟本地稳定性门禁已完成，真实 FRP STCP 运行受环境阻断 |
+| FRP 三端产品 V2 | 阶段 B/C 已提交；阶段 D 本机纵向代码与等价自动化完成；阶段 E 核心身份/配对/授权、自动化与 30 分钟组件稳定性门禁已完成，产品接线与真实 FRP STCP E2E 尚未完成 |
 
 Legacy 误发布已经被阻断，构建树也已隔离；新安全通道只保留 Schannel/SSPI + CNG 的
 TLS 1.2 实现。阶段 D 的网关不会让 FRP 直接连接目标，也没有明文或弱协议 fallback；
-下一阶段是长期身份、M/E 与 M/S 配对、独立控制协议和 Relay grant。不会实施 Auto，也不会
-先为单 EXE 或正式签名采购增加依赖。
+阶段 E 核心组件采用长期 CNG 公钥身份、M/E 与 M/S 双端数字配对、独立 RMC1 控制协议和 M 签名
+Relay grant；当前还没有三角色入口/控制编排或真实 FRPS 认证链路。下一阶段实现目标白名单、
+YOLO 与完整吊销策略。不会实施 Auto，也不会先为单
+EXE 或正式签名采购增加依赖。
 
 ## 必读文档
 
@@ -35,7 +40,10 @@ TLS 1.2 实现。阶段 D 的网关不会让 FRP 直接连接目标，也没有�
 5. [SecureChannel 规格](docs/SECURE_CHANNEL_SPEC.md)：阶段 C 的 TLS、固定公钥、数字比较和
    异步生命周期基线。
 6. [FRP Relay 规格](docs/FRP_RELAY_SPEC.md)：阶段 D 的 STCP、配置、管理面、网关和进程边界。
-7. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
+7. [RMC1 产品控制协议](docs/CONTROL_PROTOCOL_SPEC.md)：阶段 E 的配对、控制帧、grant 和 FRP
+   授权边界。
+8. [产品身份与状态规格](docs/PRODUCT_IDENTITY_SPEC.md)：长期 CNG 身份、binding 与可恢复提交。
+9. [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md)：代码、分层和提交约定。
 
 ## 仓库结构
 

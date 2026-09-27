@@ -309,6 +309,82 @@ void run_path_and_injection_tests() {
     }
 }
 
+void run_frpc_relay_authorization_tests() {
+    auto config = valid_frpc_config();
+    config.relay_authorization = FrpcRelayAuthorizationMetadata{
+        FrpcRelayAuthorizationRole::RemoteE, "R3JhbnQtYnl0ZXM",
+        "Y2hhbGxlbmdl", "c2lnbmF0dXJl"};
+    const auto result = generate_frpc_toml(config);
+    const auto* toml = frp_value(result);
+    RMT_CHECK(toml != nullptr);
+    if (toml == nullptr) {
+        return;
+    }
+    RMT_CHECK(toml->find("metadatas.rmtRole = \"remote_e\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find(
+                  "metadatas.rmtGrant = \"R3JhbnQtYnl0ZXM\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find(
+                  "metadatas.rmtChallenge = \"Y2hhbGxlbmdl\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find(
+                  "metadatas.rmtProof = \"c2lnbmF0dXJl\"\n") !=
+              std::string::npos);
+
+    config.relay_authorization->grant_base64url = "bad=value";
+    const auto invalid = generate_frpc_toml(config);
+    expect_error(invalid, FrpRuntimeErrorCode::InvalidArgument);
+    const auto* error = frp_error(invalid);
+    RMT_CHECK(error != nullptr &&
+              error->message.find("bad=value") == std::string::npos);
+
+    config = valid_frpc_config();
+    config.relay_authorization = FrpcRelayAuthorizationMetadata{
+        FrpcRelayAuthorizationRole::RemoteM, "", "Y2hhbGxlbmdl",
+        "c2lnbmF0dXJl"};
+    const auto remote_m = generate_frpc_toml(config);
+    toml = frp_value(remote_m);
+    RMT_CHECK(toml != nullptr);
+    if (toml != nullptr) {
+        RMT_CHECK(toml->find("metadatas.rmtRole = \"remote_m\"\n") !=
+                  std::string::npos);
+        RMT_CHECK(toml->find("metadatas.rmtGrant") == std::string::npos);
+    }
+}
+
+void run_frps_authorization_plugin_tests() {
+    auto config = valid_frps_config();
+    config.authorization_plugin = FrpsAuthorizationPluginConfig{39091};
+    const auto result = generate_frps_toml(config);
+    const auto* toml = frp_value(result);
+    RMT_CHECK(toml != nullptr);
+    if (toml == nullptr) {
+        return;
+    }
+    RMT_CHECK(toml->find("[[httpPlugins]]\n") != std::string::npos);
+    RMT_CHECK(toml->find("name = \"remotetool-relay-authorizer\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find("addr = \"127.0.0.1:39091\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find("path = \"/frp-auth\"\n") !=
+              std::string::npos);
+    RMT_CHECK(toml->find(
+                  "ops = [\"Login\", \"NewProxy\", \"NewWorkConn\"]\n") !=
+              std::string::npos);
+
+    config.authorization_plugin->loopback_port = 0;
+    expect_error(generate_frps_toml(config),
+                 FrpRuntimeErrorCode::InvalidArgument);
+    config.authorization_plugin->loopback_port = config.admin_port;
+    expect_error(generate_frps_toml(config),
+                 FrpRuntimeErrorCode::InvalidArgument);
+    config.authorization_plugin->loopback_port = config.bind_port;
+    config.bind_addr = "127.0.0.1";
+    expect_error(generate_frps_toml(config),
+                 FrpRuntimeErrorCode::InvalidArgument);
+}
+
 void run_secret_error_redaction_tests() {
     {
         auto config = valid_frpc_config();
@@ -337,6 +413,8 @@ int main() {
     run_frps_golden_test();
     run_port_and_required_field_tests();
     run_path_and_injection_tests();
+    run_frpc_relay_authorization_tests();
+    run_frps_authorization_plugin_tests();
     run_secret_error_redaction_tests();
 
     auto& context = rmt::test::ctx();
