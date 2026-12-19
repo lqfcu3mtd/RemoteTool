@@ -1,5 +1,5 @@
-# Internal local integration builds only. No dependency on Legacy entry points.
-add_library(lite_app STATIC model.cpp link.cpp)
+# Internal integration builds only. No dependency on Legacy entry points.
+add_library(lite_app STATIC model.cpp link.cpp ssh_access.cpp)
 target_link_libraries(lite_app PUBLIC rmt_core)
 target_include_directories(lite_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(lite_app PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -8,13 +8,16 @@ target_compile_definitions(lite_app PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_
 # prefix during CMake detection and compilation. Keep the shared Lite ABI
 # consistent even when Ninja has no implicit header dependencies.
 if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
-    set_property(SOURCE model.cpp main.cpp
+    set_property(SOURCE model.cpp main.cpp ssh_access.cpp
+        "${PROJECT_SOURCE_DIR}/tests/integration/lite_ssh_test.cpp"
         "${PROJECT_SOURCE_DIR}/tests/integration/lite_model_test.cpp"
         APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/model.h")
     set_property(SOURCE model.cpp link.cpp
         "${PROJECT_SOURCE_DIR}/tests/integration/lite_link_test.cpp"
         APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/link.h")
     set_property(SOURCE main.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ui_ids.h")
+    set_property(SOURCE model.cpp ssh_access.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ssh_access.h")
+    set_property(SOURCE model.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/name_query.h")
     set_property(SOURCE lite.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lite.manifest")
 endif()
 
@@ -31,7 +34,7 @@ foreach(role IN ITEMS RemoteM RemoteE)
     cbmk_shadow_default_manifest(${role})
 endforeach()
 
-foreach(test IN ITEMS lite_model_test lite_link_test)
+foreach(test IN ITEMS lite_model_test lite_link_test lite_ssh_test)
     add_executable(${test} "${PROJECT_SOURCE_DIR}/tests/integration/${test}.cpp")
     target_link_libraries(${test} PRIVATE lite_app)
     add_test(NAME ${test} COMMAND ${test})

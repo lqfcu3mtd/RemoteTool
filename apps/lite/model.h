@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rmt::lite {
@@ -14,7 +15,12 @@ enum class Stage { Pending, Starting, Active, Rejected, Stopped, Failed };
 struct Target {
     int port = 0;
     int local = 0;  // 0 requests an ephemeral loopback port
+    std::wstring address{};  // Empty for the original loopback-only protocol.
 };
+
+// Parses a comma-separated list of up to eight unique IPv4:port pairs.
+// Invalid input yields no targets, never a partial batch.
+std::vector<Target> parse_ssh_targets(std::wstring_view text);
 
 struct Mapping {
     std::uint32_t id;
@@ -31,6 +37,7 @@ struct Site {
     Phase phase;
     std::wstring digits;
     std::vector<Mapping> rows;
+    std::wstring address;
 };
 
 struct View {
@@ -42,6 +49,8 @@ struct View {
     std::vector<int> remembered;
     std::vector<Site> sites;
     bool approve_new = false;
+    bool presence = false;
+    bool ssh = false;
 };
 
 // Errors are nonempty user-facing strings. IDs are local opaque handles.
@@ -52,6 +61,11 @@ public:
     bool pump();  // true when the window needs a new snapshot
     View view() const;
     std::wstring start(int port);
+    // Presence is an opt-in connection check, never a mapping transport.
+    std::wstring start_presence(const std::wstring& address, int port);
+    // Attended access requires a separate mutually confirmed connection.
+    std::wstring start_ssh(const std::wstring& address, int port,
+                           const std::vector<Target>& registered);
     void stop();
     std::wstring confirm(std::uint32_t site);
     void disconnect(std::uint32_t site);

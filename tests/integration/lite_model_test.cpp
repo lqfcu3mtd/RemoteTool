@@ -38,9 +38,72 @@ bool last(const Model& m, std::size_t i, Stage stage) {
     return view.sites.size() > i && !view.sites[i].rows.empty() &&
            view.sites[i].rows.back().stage == stage;
 }
+
+int test_presence() {
+    asio::io_context io;
+    Tcp::acceptor reservation(io, {asio::ip::address_v4::loopback(), 0});
+    const auto port = reservation.local_endpoint().port();
+    Model m(true), e(false), other(false);
+    auto wait = [&](auto check) { return wait_for(m, e, other, check); };
+    for (const auto* host : {L"", L"0.0.0.0", L"255.255.255.255", L"224.0.0.1", L"127.1",
+                             L"127.0.0.256", L"0x7f000001", L"0177.0.0.1", L"::1",
+                             L"-a.net", L"a-.net", L"a..net", L"a.net.", L"example.org:443",
+                             L" http://example.org", L"abc/d", L"用户@地址", L"abc def"}) {
+        CHECK(!e.start_presence(host, port).empty());
+        CHECK(!e.view().running);
+    }
+    CHECK(!e.start_presence(std::wstring(64, L'a') + L".com", port).empty());
+    CHECK(!e.start_presence(std::wstring(254, L'a'), port).empty());
+    CHECK(!e.start_presence(L"localhost", 65536).empty());
+    CHECK(!m.start_presence(L"127.0.0.1", 0).empty());
+    CHECK(!m.start_presence(L"localhost", port).empty());
+    CHECK(!m.start_presence(L"0.0.0.0", port).empty());
+    CHECK(!m.start_presence(L"127.0.0.1", port).empty());
+    reservation.close();
+    CHECK(m.start_presence(L"127.0.0.1", port).empty());
+    CHECK(!m.start(port).empty());
+    CHECK(e.rename(0, L"核验现场").empty());
+    CHECK(e.start_presence(L"localhost", port).empty());
+    e.stop();  // A cancelled resolution must not attach to the next session.
+    CHECK(e.start_presence(L"localhost", port).empty());
+    CHECK(!e.start(port).empty());
+    CHECK(m.view().presence && e.view().presence && !e.view().reuse);
+    CHECK(wait([&] { return phase(m, 0, Phase::Compare) && phase(e, 0, Phase::Compare); }));
+    CHECK(m.view().sites.size() == 1 && m.view().sites[0].digits == e.view().sites[0].digits);
+    CHECK(m.view().sites[0].address == L"127.0.0.1" && e.view().sites[0].address == L"127.0.0.1");
+    CHECK(m.confirm(1).empty());
+    CHECK(phase(m, 0, Phase::Waiting) && m.view().sites[0].name != e.view().name);
+    CHECK(e.confirm(1).empty());
+    CHECK(wait([&] { return phase(m, 0, Phase::Online) && phase(e, 0, Phase::Online) &&
+                            m.view().sites[0].name == e.view().name; }));
+    CHECK(m.submit(1, {{22, 0}}, L"禁止映射").find(L"P08") == 0);
+    CHECK(!e.decide(1, 1, true, true).empty());
+    CHECK(!e.set_approve_new(1, true).empty());
+    e.set_reuse(false);
+    CHECK(!e.view().approve_new && e.view().remembered.empty());
+    CHECK(m.view().sites[0].rows.empty() && e.view().sites[0].rows.empty());
+    CHECK(m.rename(1, L"备注").empty() && e.rename(0, L"更名").empty());
+    CHECK(wait([&] { return phase(m, 0, Phase::Online) && m.view().sites[0].name == L"更名"; }));
+    CHECK(m.view().sites[0].alias == L"备注");
+    CHECK(other.start_presence(L"127.0.0.1", port).empty());
+    CHECK(wait([&] { return phase(m, 1, Phase::Compare) && phase(other, 0, Phase::Compare); }));
+    CHECK(m.confirm(2).empty() && other.confirm(1).empty());
+    CHECK(wait([&] { return phase(m, 1, Phase::Online) && phase(other, 0, Phase::Online); }));
+    m.disconnect(1);
+    CHECK(wait([&] { return !e.view().running && m.view().sites.size() == 1; }));
+    CHECK(e.view().reuse && !e.view().presence && phase(other, 0, Phase::Online));
+    m.stop();
+    CHECK(wait([&] { return !other.view().running; }));
+    CHECK(m.start(port).empty() && e.start(port).empty());
+    CHECK(wait([&] { return phase(m, 0, Phase::Compare) && phase(e, 0, Phase::Compare); }));
+    CHECK(!m.view().presence && !e.view().presence);
+    std::puts("PASS address validation, DNS cancellation, two presence peers, mode isolation and restart");
+    return 0;
+}
 }  // namespace
 
 int main() {
+    if (test_presence() != 0) return 1;
     asio::io_context io;
     const auto loop = asio::ip::address_v4::loopback();
     Tcp::acceptor control(io, {loop, 0});
