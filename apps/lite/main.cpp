@@ -22,6 +22,7 @@ constexpr bool kCompany = RMT_LITE_COMPANY != 0;
 constexpr auto kClass = kCompany ? L"RemoteToolLiteM" : L"RemoteToolLiteE";
 constexpr auto kTitle = kCompany ? L"RemoteM Lite" : L"RemoteE Lite";
 constexpr UINT_PTR kPump = 1;
+constexpr auto kSaveBeforeConfirm = L"现场名称尚未保存，请先点「保存名称」，再确认数字。";
 constexpr int kCollapse = 401;
 constexpr int kMinWidth = 620;
 constexpr int kMinHeight = 568;
@@ -34,6 +35,23 @@ constexpr COLORREF kDanger = RGB(166, 45, 33);
 constexpr COLORREF kGreen = RGB(0, 108, 88);
 constexpr COLORREF kAccent = kCompany ? RGB(26, 92, 182) : kGreen;
 constexpr COLORREF kTint = kCompany ? RGB(236, 244, 255) : RGB(230, 248, 244);
+
+enum class Mode { Local, Presence, Ssh };
+
+constexpr int kMappingControls[] = {
+    kCollapse, kMappings, kSelected, kRevoke, kTargets, kLocals, kReason, kSubmit, kOnce, kReject,
+};
+constexpr int kLocalOnly[] = {
+    kRemember, kReuse, kRemembered, kForget, kApproveNew, kEnableNew, kCancelNew,
+};
+
+bool available(Mode mode, int id) {
+    if (id == kRegistered) return mode == Mode::Ssh;
+    if (id == kAddress || id == kPeerAddress || id == kSiteName) return mode != Mode::Local;
+    for (int local : kLocalOnly) if (id == local) return mode == Mode::Local;
+    for (int control : kMappingControls) if (id == control) return mode != Mode::Presence;
+    return true;
+}
 
 struct DeleteGdi {
     void operator()(HGDIOBJ object) const noexcept { DeleteObject(object); }
@@ -103,6 +121,11 @@ std::wstring endpoint(int port) {
     return port > 0 ? L"127.0.0.1:" + std::to_wstring(port) : L"自动";
 }
 
+std::wstring target_text(const Target& target) {
+    if (target.address.empty()) return endpoint(target.port);
+    return target.address + L":" + std::to_wstring(target.port);
+}
+
 struct Draft {
     std::wstring alias;
     std::wstring targets;
@@ -121,6 +144,7 @@ private:
     static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT dispatch(UINT msg, WPARAM wp, LPARAM lp);
     void init();
+    void switch_mode(Mode mode);
     void layout();
     void paint(HDC dc) const;
     void draw(const DRAWITEMSTRUCT& item) const;
@@ -144,8 +168,21 @@ private:
     int px(int value) const { return MulDiv(value, dpi_, 96); }
     HWND child(int id) const { return GetDlgItem(hwnd_, id); }
     std::wstring read(int id) const { return get_text(child(id)); }
-    int table_top() const { return kCompany && !collapsed_ ? 334 : 201; }
-    int table_bottom() const { return height_ - (kCompany ? 91 : 218); }
+    bool unsaved_site_name() const {
+        if constexpr (kCompany) {
+            return false;
+        } else {
+            return mode_ != Mode::Local && read(kName) != view_.name;
+        }
+    }
+    int form_top() const { return mode_ == Mode::Ssh ? 242 : 201; }
+    int table_top() const {
+        if (kCompany) return form_top() + (collapsed_ ? 0 : 133);
+        return mode_ == Mode::Ssh ? 289 : 201;
+    }
+    int table_bottom() const {
+        return height_ - (kCompany ? 91 : mode_ == Mode::Ssh ? 133 : 218);
+    }
 
     HWND hwnd_ = nullptr;
     Model model_{kCompany};
@@ -158,6 +195,8 @@ private:
     std::uint32_t pending_approval_site_ = 0;
     ULONGLONG approval_deadline_ = 0;
     std::map<std::uint32_t, Draft> drafts_;
+    Mode mode_ = Mode::Local;
+    bool mode_hint_ = true;
     bool collapsed_ = false;
     bool initialized_ = false;
     bool refreshing_ = false;
@@ -196,12 +235,18 @@ void Window::init() {
     bold_ = make_font(14, FW_SEMIBOLD, L"Microsoft YaHei UI");
     heading_ = make_font(20, FW_SEMIBOLD, L"Microsoft YaHei UI");
     numbers_ = make_font(25, FW_BOLD, L"Consolas");
+    add(kPresence, L"BUTTON", L"跨机在线核验", BS_AUTOCHECKBOX | WS_TABSTOP, bold_.get());
+    add(kSsh, L"BUTTON", L"SSH 申请", BS_AUTOCHECKBOX | WS_TABSTOP, bold_.get());
+    edit(kAddress, kCompany ? L"填写本机网卡 IPv4 地址" : L"公司端域名或 IPv4 地址", 254);
     edit(kPort, L"端口", 6);
     set(kPort, L"47321");
+    if (!kCompany) edit(kRegistered, L"本次连接允许申请的服务，如 192.168.1.21:22,192.168.1.22:22", 254);
     button(kStart, kCompany ? L"开始监听" : L"连接公司端");
     constexpr DWORD combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST;
     constexpr DWORD caption = SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS;
     add(kPhase, L"STATIC", L"", caption, bold_.get());
+    add(kPeerAddress, L"STATIC", L"", caption);
+    add(kSiteName, L"STATIC", L"", caption);
     if (kCompany) add(kSites, L"COMBOBOX", L"", combo);
     edit(kName, kCompany ? L"留空使用现场名" : L"留空恢复主机名", 65);
     button(kSaveName, kCompany ? L"保存备注" : L"保存名称");
@@ -210,7 +255,7 @@ void Window::init() {
     button(kDisconnect, L"断开");
     if (kCompany) {
         button(kCollapse, L"收起");
-        edit(kTargets, L"例如 22,443", 96);
+        edit(kTargets, L"例如 22,443", 254);
         edit(kLocals, L"留空自动分配", 96);
         edit(kReason, L"简述本次访问用途", 161);
         button(kSubmit, L"下发申请");
@@ -235,9 +280,32 @@ void Window::init() {
     }
     add(kStatus, L"STATIC", L"", caption);
     initialized_ = true;
-    layout();
+    switch_mode(Mode::Local);
     refresh();
     if (!SetTimer(hwnd_, kPump, 15, nullptr)) throw std::runtime_error("timer initialization");
+}
+
+void Window::switch_mode(Mode mode) {
+    mode_ = mode;
+    mode_hint_ = true;
+    pending_approval_site_ = 0;
+    const auto update = [&](int id) {
+        if (const HWND control = child(id)) {
+            const bool usable = available(mode_, id);
+            enable(id, usable);
+            ShowWindow(control, usable ? SW_SHOWNA : SW_HIDE);
+        }
+    };
+    for (int id : kMappingControls) update(id);
+    for (int id : kLocalOnly) update(id);
+    for (int id : {kAddress, kPeerAddress, kSiteName, kRegistered}) update(id);
+    if (kCompany) {
+        const auto* cue = mode_ == Mode::Ssh ? L"例如 192.168.1.21:22" : L"例如 22,443";
+        SendMessageW(child(kTargets), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue));
+    } else {
+        set(kOnce, mode_ == Mode::Ssh ? L"同意所选申请" : L"仅本次");
+    }
+    layout();
 }
 
 void Window::put(int id, int x, int y, int width, int height) const {
@@ -252,9 +320,28 @@ void Window::layout() {
     height_ = MulDiv(area.bottom, 96, dpi_);
     const int w = width_;
     const int h = height_;
-    put(kPort, 103, 68, 85, 28);
-    put(kStart, 198, 66, 116, 31);
-    put(kPhase, 333, 66, w - 353, 31);
+    const bool ssh = mode_ == Mode::Ssh;
+    put(kPresence, w - 254, 10, 126, 32);
+    put(kSsh, w - 118, 10, 98, 32);
+    if (mode_ != Mode::Local) {
+        put(kAddress, 103, 68, w - 383, 28);
+        put(kPort, w - 226, 68, 80, 28);
+        put(kStart, w - 136, 66, 116, 31);
+        if (ssh) {
+            put(kPhase, 20, 199, 160, 31);
+            put(kPeerAddress, 226, 199, 143, 31);
+            put(kSiteName, 444, 199, w - 464, 31);
+            if (!kCompany) put(kRegistered, 103, 245, w - 123, 28);
+        } else {
+            put(kPhase, 133, 251, w - 178, 31);
+            put(kPeerAddress, 133, 292, w - 178, 31);
+            put(kSiteName, 133, 333, w - 178, 31);
+        }
+    } else {
+        put(kPort, 103, 68, 85, 28);
+        put(kStart, 198, 66, 116, 31);
+        put(kPhase, 333, 66, w - 353, 31);
+    }
     if (kCompany) put(kSites, 103, 111, (w - 230) / 2, 265);
     const int name_x = kCompany ? 113 + (w - 230) / 2 : 103;
     put(kName, name_x, 110, w - name_x - 124, 28);
@@ -262,22 +349,31 @@ void Window::layout() {
     put(kDigits, 100, 150, 109, 33);
     put(kConfirm, 221, 150, 108, 33);
     put(kDisconnect, w - 115, 150, 95, 33);
+    put(kStatus, 20, h - 37, w - 40, 31);
+    if (mode_ == Mode::Presence) {
+        InvalidateRect(hwnd_, nullptr, TRUE);
+        return;
+    }
     if (kCompany) {
-        put(kCollapse, w - 94, 201, 74, 28);
+        const int top = form_top();
+        put(kCollapse, w - 94, top, 74, 28);
         for (int id : {kTargets, kLocals, kReason, kSubmit}) {
             ShowWindow(child(id), collapsed_ ? SW_HIDE : SW_SHOWNA);
         }
-        const int half = w / 2;
-        put(kTargets, 103, 238, half - 112, 28);
-        put(kLocals, half + 100, 238, w - half - 120, 28);
-        put(kReason, 103, 279, w - 248, 28);
-        put(kSubmit, w - 133, 277, 113, 32);
+        const int split = w / 2 + (ssh ? 34 : 0);
+        put(kTargets, 103, top + 37, split - 112, 28);
+        put(kLocals, split + 100, top + 37, w - split - 120, 28);
+        put(kReason, 103, top + 78, w - 248, 28);
+        put(kSubmit, w - 133, top + 76, 113, 32);
     }
     const int y = table_top();
     put(kMappings, 20, y + 53, w - 40, table_bottom() - y - 53);
     put(kSelected, 20, table_bottom() + 6, w - 167, 31);
     put(kRevoke, w - 133, table_bottom() + 5, 113, 32);
-    if (!kCompany) {
+    if (ssh && !kCompany) {
+        put(kReject, 20, h - 84, 82, 31);
+        put(kOnce, 111, h - 84, 136, 31);
+    } else if (!kCompany) {
         put(kReject, 20, h - 174, 80, 31);
         put(kOnce, 109, h - 174, 96, 31);
         put(kRemember, 214, h - 174, 125, 31);
@@ -288,7 +384,6 @@ void Window::layout() {
         put(kCancelNew, w - 223, h - 83, 80, 31);
         put(kEnableNew, w - 133, h - 83, 113, 31);
     }
-    put(kStatus, 20, h - 37, w - 40, 31);
     InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
@@ -326,33 +421,72 @@ void Window::paint(HDC dc) const {
     fill(dc, rect(0, 0, w, 52), kTint);
     fill(dc, rect(20, 10, 32, 32), kAccent);
     label(dc, kCompany ? L"M" : L"E", rect(20, 10, 32, 32), heading_.get(), kPaper, DT_CENTER);
-    label(dc, kTitle, rect(64, 9, 176, 34), heading_.get(), kInk);
-    caption(kCompany ? L"公司端" : L"现场端", 218, 12, 72);
-    label(dc, L"同机内测 · 请在同一电脑上运行 · 仅 127.0.0.1", rect(280, 12, w - 300, 28),
-          bold_.get(), kAccent, DT_RIGHT);
-    caption(kCompany ? L"监听端口" : L"公司端口", 20, 68, 81);
+    label(dc, kTitle, rect(64, 9, 149, 34), heading_.get(), kInk);
+    caption(kCompany ? L"公司端" : L"现场端", 213, 12, 50);
+    const bool ssh = mode_ == Mode::Ssh;
+    const auto* badge = ssh ? L"人工审批" : mode_ == Mode::Presence ? L"仅核验在线" : L"同机内测";
+    label(dc, badge, rect(267, 12, w - 536, 28), bold_.get(), kAccent, DT_RIGHT);
+    if (mode_ != Mode::Local) {
+        caption(kCompany ? L"监听 IPv4" : L"公司地址", 20, 68, 81);
+        caption(L"端口", w - 268, 68, 40);
+    } else {
+        caption(kCompany ? L"监听端口" : L"公司端口", 20, 68, 81);
+    }
     caption(kCompany ? L"选择现场" : L"现场名称", 20, 110, 81);
     caption(L"核对数字", 20, 152, 81);
     caption(L"请在 2 分钟内核对", 343, 152, w - 466);
     fill(dc, rect(0, 194, w, 1), kBorder);
+    fill(dc, rect(0, h - 42, w, 42), kSoft);
+    if (mode_ == Mode::Presence) {
+        label(dc, L"连接概况", rect(20, 205, 180, 32), bold_.get(), kInk);
+        fill(dc, rect(20, 242, w - 40, 132), kSoft);
+        caption(L"连接状态", 36, 252, 89);
+        caption(L"对端 IPv4", 36, 293, 89);
+        caption(kCompany ? L"现场名称" : L"已保存名称", 36, 334, 89);
+        label(dc, L"跨机在线核验", rect(20, 392, w - 40, 28), bold_.get(), kAccent);
+        caption(kCompany ? L"填写这台电脑的网卡 IPv4 地址和监听端口，再由现场端发起连接。"
+                         : L"填写公司端的域名或 IPv4 地址，以及对应的 TCP 端口。",
+                20, 425, w - 40);
+        caption(L"请通过可信渠道核对六位数字。双方确认后，现场端共享已保存的现场名。", 20, 456, w - 40);
+        caption(L"此模式不提供端口申请、审批或数据转发。", 20, 487, w - 40);
+        return;
+    }
+    if (ssh) {
+        fill(dc, rect(0, 195, w, 40), kSoft);
+        caption(L"对端", 187, 200, 39);
+        caption(kCompany ? L"现场名称" : L"已保存名", 374, 200, 67);
+        if (!kCompany) caption(L"预登记 SSH", 20, 245, 81);
+    }
     if (!collapsed_ && kCompany) {
-        label(dc, L"新建申请", rect(20, 201, 89, 28), bold_.get(), kInk);
-        caption(L"多个端口用逗号分隔，按顺序对应，每批最多 8 项", 112, 201, w - 217);
-        caption(L"目标端口", 20, 238, 80);
-        caption(L"本机端口", w / 2 + 13, 238, 85);
-        caption(L"申请原因", 20, 279, 80);
-        fill(dc, rect(0, 321, w, 1), kBorder);
+        const int top = form_top();
+        label(dc, ssh ? L"SSH 申请" : L"新建申请", rect(20, top, 89, 28), bold_.get(), kInk);
+        caption(ssh ? L"仅限现场登记的 IPv4:端口，多项用逗号分隔，最多 8 项"
+                    : L"多个端口用逗号分隔，按顺序对应，每批最多 8 项",
+                112, top, w - 217);
+        caption(ssh ? L"SSH 目标" : L"目标端口", 20, top + 37, 80);
+        caption(L"本机端口", w / 2 + (ssh ? 47 : 13), top + 37, 85);
+        caption(L"申请原因", 20, top + 78, 80);
+        fill(dc, rect(0, top + 120, w, 1), kBorder);
     }
     const int y = table_top();
     const auto* site = current();
     const auto count = site ? site->rows.size() : 0u;
     const std::wstring title = kCompany ? L"映射与申请" : L"访问审批";
     label(dc, title + L"   " + std::to_wstring(count), rect(20, y, 190, 23), bold_.get(), kInk);
-    caption(L"现场目标", 30, y + 24, 137);
-    caption(L"本机入口", 179, y + 24, 137);
-    caption(L"状态", 326, y + 24, 83);
-    caption(L"申请原因", 415, y + 24, w - 467);
-    if (!kCompany) {
+    if (ssh) {
+        const auto* hint = site && site->phase == Phase::Online
+            ? L"请在 SSH 客户端核对目标主机密钥"
+            : L"双方核对后共享已保存的现场名";
+        label(dc, hint, rect(171, y, w - 275, 23), normal_.get(), kAccent);
+    }
+    const int offset = ssh ? 45 : 0;
+    caption(L"现场目标", 30, y + 24, 137 + offset);
+    caption(L"本机入口", 179 + offset, y + 24, 137);
+    caption(L"状态", 326 + offset, y + 24, 83);
+    caption(L"申请原因", 415 + offset, y + 24, w - 467 - offset);
+    if (ssh && !kCompany) {
+        caption(L"仅限选中目标 · 最长 30 分钟，断开即失效", 258, h - 83, w - 278);
+    } else if (!kCompany) {
         caption(L"记住的目标仅本次连接有效", 351, h - 173, w - 371);
         fill(dc, rect(0, h - 135, w, 1), kBorder);
         if (pending_approval_site_) {
@@ -365,7 +499,6 @@ void Window::paint(HDC dc) const {
             caption(L"默认关闭，需双方核对后在现场端开启", 242, h - 82, w - 262);
         }
     }
-    fill(dc, rect(0, h - 42, w, 42), kSoft);
 }
 
 void Window::draw(const DRAWITEMSTRUCT& item) const {
@@ -385,10 +518,11 @@ void Window::draw(const DRAWITEMSTRUCT& item) const {
             const COLORREF state_color = row.stage == Stage::Active ? kGreen :
                 row.stage == Stage::Failed || row.stage == Stage::Rejected ? kDanger :
                 row.stage == Stage::Pending ? RGB(144, 83, 4) : kMuted;
-            column(9, 155, endpoint(row.target.port), kInk);
-            column(158, 301, endpoint(row.target.local), kInk);
-            column(305, 393, stage_text(row.stage), state_color);
-            column(394, width_, row.reason, kMuted);
+            const int offset = mode_ == Mode::Ssh ? 45 : 0;
+            column(9, 155 + offset, target_text(row.target), kInk);
+            column(158 + offset, 301 + offset, endpoint(row.target.local), kInk);
+            column(305 + offset, 393 + offset, stage_text(row.stage), state_color);
+            column(394 + offset, width_, row.reason, kMuted);
         }
     } else if (item.CtlType == ODT_BUTTON) {
         const bool disabled = (item.itemState & ODS_DISABLED) != 0;
@@ -462,13 +596,16 @@ void Window::selection() {
     if (row && kCompany) drafts_[site_id_].selected = row->id;
     const bool pending = row && row->stage == Stage::Pending;
     if (!kCompany) {
-        for (const int id : {kOnce, kRemember, kReject}) enable(id, pending);
+        enable(kOnce, pending);
+        enable(kReject, pending);
+        enable(kRemember, pending && mode_ == Mode::Local);
     }
     enable(kRevoke, row && (row->stage == Stage::Active || row->stage == Stage::Starting ||
                             (kCompany && pending)));
     set(kRevoke, kCompany && pending ? L"撤回申请" : L"停止映射");
     if (row) {
-        set(kSelected, std::wstring(stage_text(row->stage)) + L"   ·   " +
+        const auto target = mode_ == Mode::Ssh ? target_text(row->target) + L"   ·   " : L"";
+        set(kSelected, target + stage_text(row->stage) + L"   ·   " +
             (row->detail.empty() ? row->reason : row->detail + L"   " + row->reason));
     } else {
         set(kSelected, kCompany ? L"选择一行查看详情或停止映射" : L"选择一行查看详情并审批");
@@ -493,11 +630,21 @@ void Window::refresh(std::uint32_t requested_site) {
     }
     if (next.status != view_.status || next.running != view_.running) error_.clear();
     view_ = std::move(next);
+    const Mode active = view_.presence ? Mode::Presence : view_.ssh ? Mode::Ssh : Mode::Local;
+    if (view_.running && active != mode_) switch_mode(active);
     if (requested_site) site_id_ = requested_site;
     if (!current()) site_id_ = view_.sites.empty() ? 0 : view_.sites.front().id;
     const Site* site = current();
     const bool online = site && site->phase == Phase::Online;
     const bool comparing = site && site->phase == Phase::Compare;
+    const bool save_first = comparing && unsaved_site_name();
+    const bool ssh = mode_ == Mode::Ssh;
+    enable(kPresence, !view_.running);
+    enable(kSsh, !view_.running);
+    enable(kAddress, mode_ != Mode::Local && !view_.running);
+    if (!kCompany) enable(kRegistered, ssh && !view_.running);
+    SendMessageW(child(kPresence), BM_SETCHECK, mode_ == Mode::Presence ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(child(kSsh), BM_SETCHECK, ssh ? BST_CHECKED : BST_UNCHECKED, 0);
     enable(kPort, !view_.running);
     set(kStart, view_.running ? (kCompany ? L"停止监听" : L"结束连接") :
                                (kCompany ? L"开始监听" : L"连接公司端"));
@@ -537,7 +684,13 @@ void Window::refresh(std::uint32_t requested_site) {
         enable(kSites, site != nullptr);
         enable(kName, online);
         enable(kSaveName, online);
-        for (int id : {kTargets, kLocals, kReason, kSubmit}) enable(id, online);
+        for (int id : {kTargets, kLocals, kReason, kSubmit}) enable(id, online && mode_ != Mode::Presence);
+    } else if (mode_ != Mode::Local) {
+        const bool waiting = site && site->phase == Phase::Waiting;
+        enable(kName, !waiting);
+        enable(kSaveName, !waiting);
+        SendMessageW(child(kReuse), BM_SETCHECK, BST_UNCHECKED, 0);
+        SendMessageW(child(kApproveNew), BM_SETCHECK, BST_UNCHECKED, 0);
     } else {
         std::vector<std::wstring> entries;
         int pick = 0;
@@ -563,27 +716,50 @@ void Window::refresh(std::uint32_t requested_site) {
         }
     }
     set(kPhase, phase);
-    enable(kConfirm, comparing);
+    enable(kConfirm, comparing && !save_first);
     enable(kDisconnect, site != nullptr);
     set(kDigits, comparing ? site->digits : L"");
     set(kDisconnect, comparing ? L"不一致" : L"断开");
-    std::vector<std::wstring> entries;
-    int pick = -1;
-    if (site) {
-        const auto keep = kCompany ? drafts_.at(site_id_).selected : site_id_ == old_site ? old_row : 0;
-        for (const auto& row : site->rows) {
-            if (row.id == keep || (pick < 0 && row.stage == Stage::Pending)) {
-                pick = static_cast<int>(entries.size());
-            }
-            entries.push_back(endpoint(row.target.port) + L"\t" + endpoint(row.target.local) +
-                L"\t" + stage_text(row.stage) + L"\t" + row.reason);
-        }
+    if (mode_ != Mode::Local) {
+        set(kPeerAddress, site && !site->address.empty() ? site->address : L"—");
+        set(kSiteName, kCompany ? (online ? site->name : L"核对后显示") : view_.name);
     }
-    if (pick < 0 && !entries.empty()) pick = 0;
-    set_list(entries, kMappings, pick);
-    selection();
+    if (mode_ != Mode::Presence) {
+        // WM_SETREDRAW(TRUE) can make a hidden list visible again. Never
+        // populate local controls in the separate presence-only mode.
+        std::vector<std::wstring> entries;
+        int pick = -1;
+        if (site) {
+            const auto keep = kCompany ? drafts_.at(site_id_).selected : site_id_ == old_site ? old_row : 0;
+            for (const auto& row : site->rows) {
+                // Never pre-select the first SSH request or switch the operator's
+                // selection to a different row when a previous ID disappears.
+                if (row.id == keep || (!ssh && pick < 0 && row.stage == Stage::Pending)) {
+                    pick = static_cast<int>(entries.size());
+                }
+                entries.push_back(target_text(row.target) + L"\t" + endpoint(row.target.local) +
+                    L"\t" + stage_text(row.stage) + L"\t" + row.reason);
+            }
+        }
+        if (!ssh && pick < 0 && !entries.empty()) pick = 0;
+        set_list(entries, kMappings, pick);
+        selection();
+    }
     if (pending_approval_site_) {
         set(kStatus, L"仅本次连接自动批准后续 127.0.0.1 新端口，已拒绝或撤销的除外。确认开启？");
+    } else if (save_first && error_.empty()) {
+        set(kStatus, kSaveBeforeConfirm);
+    } else if (mode_hint_ && !view_.running && error_.empty()) {
+        if (ssh) {
+            set(kStatus, kCompany ? L"填写本机监听地址与端口，核对后可向已登记的 SSH 服务发起申请。"
+                                  : L"连接前登记本次允许申请的 SSH 服务。仅限私网 IPv4 或 127.0.0.1。");
+        } else if (mode_ == Mode::Presence) {
+            set(kStatus, kCompany ? L"请输入本机网卡 IPv4 地址和端口，仅监听指定地址。"
+                                  : L"请输入公司端域名或 IPv4 地址，以及对应的端口。");
+        } else {
+            set(kStatus, kCompany ? L"仅 127.0.0.1 · 请在同一电脑上运行两端，先点击「开始监听」。"
+                                  : L"仅 127.0.0.1 · 请在同一电脑上运行两端，待公司端开始监听后再连接。");
+        }
     } else {
         set(kStatus, error_.empty() ? view_.status : error_);
     }
@@ -593,13 +769,19 @@ void Window::refresh(std::uint32_t requested_site) {
 }
 
 std::wstring Window::submit() {
-    const auto targets = ports(read(kTargets), false);
-    const auto input = read(kLocals);
-    const auto locals = trim(input).empty() ? std::vector<int>(targets.size(), 0) : ports(input, true);
-    if (targets.empty()) return L"目标端口应为 1 到 65535 的整数，每批最多 8 项";
-    if (locals.size() != targets.size()) return L"本机端口应与目标逐一对应，填 0 或全部留空自动分配";
     std::vector<Target> batch;
-    for (std::size_t i = 0; i < targets.size(); ++i) batch.push_back({targets[i], locals[i]});
+    if (mode_ == Mode::Ssh) {
+        batch = parse_ssh_targets(read(kTargets));
+        if (batch.empty()) return L"SSH 目标应为私网 IPv4 或 127.0.0.1 加端口，最多 8 项，不可重复";
+    } else {
+        const auto targets = ports(read(kTargets), false);
+        if (targets.empty()) return L"目标端口应为 1 到 65535 的整数，每批最多 8 项";
+        for (int port : targets) batch.push_back({port, 0, {}});
+    }
+    const auto input = read(kLocals);
+    const auto locals = trim(input).empty() ? std::vector<int>(batch.size(), 0) : ports(input, true);
+    if (locals.size() != batch.size()) return L"本机端口应与目标逐一对应，填 0 或全部留空自动分配";
+    for (std::size_t i = 0; i < batch.size(); ++i) batch[i].local = locals[i];
     const auto reason = read(kReason);
     if (trim(reason).empty()) return L"请填写申请原因";
     auto error = model_.submit(site_id_, batch, std::wstring(trim(reason)));
@@ -612,6 +794,15 @@ std::wstring Window::submit() {
 
 void Window::command(int id, int notification) {
     if (!initialized_ || refreshing_) return;
+    if (!available(mode_, id)) return;
+    if constexpr (!kCompany) {
+        if (mode_ != Mode::Local && id == kName && notification == EN_CHANGE &&
+            current() && current()->phase == Phase::Compare) {
+            error_.clear();
+            refresh();
+            return;
+        }
+    }
     if (notification == EN_CHANGE && kCompany && site_id_) {
         auto& draft = drafts_[site_id_];
         if (id == kTargets) draft.targets = read(kTargets);
@@ -636,18 +827,44 @@ void Window::command(int id, int notification) {
     if (notification != BN_CLICKED || !child(id) || !IsWindowEnabled(child(id))) return;
     std::wstring error;
     switch (id) {
+    case kPresence:
+    case kSsh:
+        if (!view_.running) {
+            const auto selected_mode = id == kSsh ? Mode::Ssh : Mode::Presence;
+            switch_mode(SendMessageW(child(id), BM_GETCHECK, 0, 0) == BST_CHECKED
+                        ? selected_mode : Mode::Local);
+        }
+        break;
     case kStart:
         if (view_.running) model_.stop();
         else {
             const int port = parse_port(read(kPort));
-            error = port <= 0 ? L"连接端口应在 1 到 65535 之间" : model_.start(port);
+            if (port <= 0) error = L"连接端口应在 1 到 65535 之间";
+            else if (mode_ == Mode::Ssh) {
+                std::vector<Target> registered;
+                if constexpr (!kCompany) {
+                    registered = parse_ssh_targets(read(kRegistered));
+                    if (registered.empty()) {
+                        error = L"请先登记 1 至 8 项 SSH 服务，如 192.168.1.21:22，不可重复。";
+                        break;
+                    }
+                }
+                error = model_.start_ssh(std::wstring(trim(read(kAddress))), port, registered);
+            } else if (mode_ == Mode::Presence) {
+                error = model_.start_presence(std::wstring(trim(read(kAddress))), port);
+            } else error = model_.start(port);
+            if (error.empty()) mode_hint_ = false;
         }
         break;
-    case kConfirm: error = model_.confirm(site_id_); break;
+    case kConfirm:
+        if (unsaved_site_name()) error = kSaveBeforeConfirm;
+        else error = model_.confirm(site_id_);
+        break;
     case kDisconnect: model_.disconnect(site_id_); break;
     case kSaveName:
         error = model_.rename(kCompany ? site_id_ : 0, std::wstring(trim(read(kName))));
         if (error.empty() && !kCompany) set(kName, model_.view().name);
+        if (error.empty()) mode_hint_ = false;
         break;
     case kCollapse:
         collapsed_ = !collapsed_;
@@ -741,7 +958,8 @@ LRESULT Window::dispatch(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC: {
         const auto dc = reinterpret_cast<HDC>(wp);
         const auto id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-        const COLORREF bg = id == kStatus ? kSoft : kPaper;
+        const bool summary = mode_ != Mode::Local && (id == kPhase || id == kPeerAddress || id == kSiteName);
+        const COLORREF bg = id == kPresence || id == kSsh ? kTint : (id == kStatus || summary ? kSoft : kPaper);
         SetTextColor(dc, id == kDigits || id == kPhase ? kAccent :
                          id == kStatus && (!error_.empty() || pending_approval_site_) ? kDanger : kInk);
         SetBkColor(dc, bg);

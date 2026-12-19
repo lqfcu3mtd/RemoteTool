@@ -1,15 +1,18 @@
 # RemoteTool 开发状态
 
-- 最近更新：Lite 0.2 同机内测（独立于三角色产品路线）
+- 最近更新：Lite 0.3.0 现场逐项审批的 SSH 访问（独立于三角色产品路线）
 - 当前分支：`codex/remotetool-lite`
 - 事实来源：本文件是项目进度、已知限制和发布状态的唯一真实来源
 
 ## 结论
 
-新增可选的 [Lite 同机内测](docs/LITE_LOCAL.md)，产物为 Windows x64 的 RemoteM.exe 和
-RemoteE.exe。控制、入口和目标均限定在同机 127.0.0.1。支持人工双向核对、多窗口、
-批量端口申请、审批、撤销和实际回环数据传输。身份和授权限单次连接。未接入跨机
-Direct、Relay、长期绑定、Windows 服务或公网发布，不能用于公司到现场的远程连接。
+[Lite 内测](docs/LITE_LOCAL.md) 产物为 Windows x64 的 RemoteM.exe 和 RemoteE.exe。
+默认模式将控制、入口和目标限定在同机 127.0.0.1。「跨机在线核验」只提供名称与心跳。
+新增独立的「SSH 申请」模式，E 先在本机登记允许访问的 SSH 服务，再通过域名或 IPv4
+连接到 M 指定的 TCP 端口。每次连接须核对六位数字。M 可批量申请，E 按完整 IPv4
+和端口匹配并手工逐项批准。批准后 M 使用普通 SSH、SCP 或 SFTP 客户端访问本机回环入口。
+授权最长 30 分钟，撤销、断开或超时即回收。未接入跨机自动审批、Relay、长期绑定、
+Windows 服务或公网发布。
 
 当前仓库可用于显式 Legacy `insecure-dev` 隧道回归和 FRP Runtime 基础开发，**不能安全
 发布或部署到公网**。默认与 Release 构建不再生成 Legacy GUI，正式发布入口也会在任何
@@ -26,7 +29,7 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
 
 | 工作线 | 状态 | 已有事实 | 尚缺 |
 |---|---|---|---|
-| Lite 0.2 同机内测 | MSVC 和 MinGW 本机验证完成 | 可选 Win32 M/E、临时双向 TLS 核对、回环网关、同机审批与强制撤销 | 多平台人工验证和真实远程链路仍未完成，不替代阶段 F～H |
+| Lite 0.3.0 内测 | 已实现独立 SSH 访问模式 | 现场登记与审批、独立 TLS 数据连接、回环入口、系统 OpenSSH 文件传输验证 | 公司公网域名映射、独立现场设备和两台实机仍未验证，不替代阶段 F～H |
 | Legacy 两端原型 | 仅显式 Debug `insecure-dev` 可用，安全发布不合格 | 带警告文件名/UI/启动确认的两个 Win32 GUI、RMT/1、TCP Session、Loopback 转发 | 不进入正式版本；只作迁移和等价回归参考 |
 | FRP Runtime 基础 Tasks 1～6 | 已实现 | 固定 FRP、类型边界、清单校验、私有目录、秘密存储、并发安全释放 | 真实产品链路尚未消费这些能力 |
 | 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 F～H 继续实现 |
@@ -77,6 +80,44 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
   `build/release` 与 `build/frp`；预设检查预期编译器并拒绝缓存错配。
 
 ## 最新验证证据
+
+### Lite 0.3.0 现场登记与逐项 SSH 授权
+
+- 显式开启 `RMT_LITE_LOCAL`，执行 `cmake --build --preset <预设>` 和
+  `ctest --preset <预设> --output-on-failure --timeout 75 -j 2`。MSVC
+  `windows-x64-debug` 与 MinGW `dev-mingw` 均退出 0。各 58 项中 56 通过、0 失败。
+  真实 FRP STCP 缺少运行时、证书等环境配置跳过，`multi_session_test` 仍按原计划禁用。
+- 静态 CRT 的 MSVC Release 构建后，`ctest --preset windows-x64-release -R '^lite_' -V -j 2`
+  五项全部通过。覆盖三种模式互斥、消息方向、同端口不同 IP、未登记直接拒绝、人工审批、
+  入口占用、错误协议标识、活动撤销和重连授权清空。另补双入口并发、反序审批、按行撤销
+  和断开现场测试，专项重跑通过。同机演练的双向 131085 字节校验及在线核验回归通过。
+- 独立执行 `python -I -B tests/integration/lite_ssh_smoke.py`，指定两个 Release 程序
+  和隔离测试依赖目录。使用 localhost 与本机非回环内网 IPv4 两次运行均退出 0。Windows
+  OpenSSH 使用一次性公钥、已固定的测试主机密钥，完成登录和固定响应，SCP 上传、SFTP
+  下载各 1048613 字节，与原始文件逐字节一致。拒绝项未被访问，撤销后入口拒绝新连接。
+  SSH 测试服务仅绑定 127.0.0.1，AsyncSSH 2.25.0 仅作测试依赖，产品未打包测试服务。
+- 仅在同一台 Windows 电脑上运行双进程。未验证真实现场设备、两台实机、公网域名与路由器
+  端口映射、跨网断线恢复、完整 30 分钟到期时长、Windows 多版本矩阵和正式签名。
+  旧 `tools/smoke_e2e.py` 只启动 Legacy，本轮由 Lite 专项 GUI、SSH 和回环测试代替。
+
+### Lite 0.2.1 跨机在线核验
+
+- 显式开启 `RMT_LITE_LOCAL`，执行 `cmake --build --preset <预设>` 和
+  `ctest --preset <预设> --output-on-failure --timeout 75 -j 2`。MSVC
+  `windows-x64-debug` 和 MinGW `dev-mingw` 均退出 0。各 57 项中 55 通过、0 失败，
+  真实 FRP STCP 环境变量与证书配置缺失跳过 1 项，`multi_session_test` 按原计划禁用。
+- MSVC `windows-x64-release` 静态 CRT 构建后，`ctest --preset windows-x64-release
+  -R '^lite_' -V -j 2` 退出 0，4 项全部通过。覆盖地址格式和端口、取消与重启、
+  多个现场、模式混连拒绝、核对前断开、名称隐私、超限断开和非法操作拒绝。
+  同机回归双向各校验 131085 字节及活动连接撤销。
+- 另用 `tests/integration/lite_presence_gui.py` 启动 Release 双窗口，在同一台电脑上
+  绑定非回环内网 IPv4，分别使用本机主机名与该 IPv4 连接，均完成双向确认、显示地址、
+  现场改名、独立备注、核验模式禁用映射和双方退出。localhost 空闲 23 秒后双方仍在线，
+  可更名和断开。未配置外部网络或更改防火墙。
+- `lite_bundle` 生成内测 ZIP。校验版本 0.2.1.0、x64 GUI、压缩完整性、清单、两端程序
+  与说明文件逐字节一致。未改 dist。Legacy 专用 `tools/smoke_e2e.py` 未运行，
+  由两个 Lite 双进程测试覆盖新窗口。两台实机、公司域名、动态公网 IP 切换与端口映射
+  未实测。Windows 多版本人工兼容性与签名验证未完成。
 
 ### Lite 0.2 本机双进程
 

@@ -553,7 +553,7 @@ function(cbmk_shadow_default_manifest target)
     endif()
 endfunction()
 
-option(RMT_LITE_LOCAL "Build the attended, loopback-only Lite application pair" OFF)
+option(RMT_LITE_LOCAL "Build Lite with loopback, presence and manually approved SSH modes" OFF)
 if(RMT_LITE_LOCAL)
     if(NOT WIN32 OR RMT_INSECURE_DEV)
         message(FATAL_ERROR "Lite requires a Windows build without Legacy executables")

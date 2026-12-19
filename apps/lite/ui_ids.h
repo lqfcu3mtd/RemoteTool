@@ -17,7 +17,13 @@ enum ControlId : int {
     kMappings = 111,    // LISTBOX, one item per mapping, oldest first
     kSelected = 112,    // STATIC, details for selected mapping
     kRevoke = 113,
-    kTargets = 201,     // EDIT, comma-separated target ports, e.g. 22,443
+    kPresence = 114,    // BUTTON, BS_AUTOCHECKBOX; mutually exclusive with kSsh
+    kAddress = 115,     // EDIT, explicit bind IPv4 on M, company host on E
+    kPeerAddress = 116, // STATIC, connected peer IPv4
+    kSiteName = 117,    // STATIC, saved site name
+    kSsh = 118,         // BUTTON, BS_AUTOCHECKBOX; both unchecked = same-PC
+    kRegistered = 119,  // EDIT, E only, SSH endpoints for this session
+    kTargets = 201,     // EDIT, comma-separated ports, or IPv4:port in SSH mode
     kLocals = 202,      // EDIT, optional corresponding local ports, 0 = auto
     kReason = 203,      // EDIT
     kSubmit = 204,

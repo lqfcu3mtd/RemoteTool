@@ -25,7 +25,7 @@ foreach(role IN ITEMS RemoteM RemoteE)
     add_executable(${role} WIN32 main.cpp lite.rc)
     target_compile_definitions(${role} PRIVATE RMT_LITE_COMPANY=$<STREQUAL:${role},RemoteM>)
     target_link_libraries(${role} PRIVATE lite_app comctl32 uxtheme dwmapi)
-    set_target_properties(${role} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lite")
+    set_target_properties(${role} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lite-0.3.0")
     if(MINGW)
         target_link_options(${role} PRIVATE -municode)
     endif()
@@ -40,17 +40,19 @@ foreach(test IN ITEMS lite_model_test lite_link_test lite_ssh_test)
     add_test(NAME ${test} COMMAND ${test})
     set_tests_properties(${test} PROPERTIES TIMEOUT 40)
 endforeach()
-add_test(NAME lite_gui_smoke COMMAND "${Python3_EXECUTABLE}"
-    "${PROJECT_SOURCE_DIR}/tests/integration/lite_gui_smoke.py"
-    --m "$<TARGET_FILE:RemoteM>" --e "$<TARGET_FILE:RemoteE>")
-set_tests_properties(lite_gui_smoke PROPERTIES TIMEOUT 55)
+foreach(test IN ITEMS lite_gui_smoke lite_presence_gui)
+    add_test(NAME ${test} COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/tests/integration/${test}.py"
+        --m "$<TARGET_FILE:RemoteM>" --e "$<TARGET_FILE:RemoteE>")
+    set_tests_properties(${test} PROPERTIES TIMEOUT 55 RESOURCE_LOCK lite_gui)
+endforeach()
 
 # The bundle is local to the opt-in build tree. It cannot populate dist/.
 if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release"
         AND CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL "MultiThreaded")
-    set(bundle "${CMAKE_CURRENT_BINARY_DIR}/local-bundle")
-    set(archive "${CMAKE_BINARY_DIR}/RemoteTool-Lite-0.2-local-x64.zip")
-    add_custom_target(lite_local_bundle
+    set(bundle "${CMAKE_CURRENT_BINARY_DIR}/lite-0.3.0-bundle")
+    set(archive "${CMAKE_BINARY_DIR}/RemoteTool-Lite-0.3.0-x64.zip")
+    add_custom_target(lite_bundle
         COMMAND ${CMAKE_COMMAND} -E make_directory "${bundle}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:RemoteM>" "$<TARGET_FILE:RemoteE>"
@@ -67,4 +69,5 @@ if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Release"
         BYPRODUCTS "${archive}"
         DEPENDS RemoteM RemoteE
         VERBATIM)
+    add_custom_target(lite_local_bundle DEPENDS lite_bundle)
 endif()
