@@ -110,6 +110,7 @@ add_library(rmt_core STATIC
     src/platform/windows_frp_binary_verifier.cpp
     src/platform/windows_executable_version_probe.cpp
     src/platform/windows_listener_audit.cpp
+    src/platform/windows_exclusive_listener.cpp
     src/platform/win32_resource_source.cpp
     src/platform/windows_named_mutex.cpp
     src/platform/windows_runtime_file_ops.cpp

@@ -11,6 +11,7 @@
 
 #include <asio.hpp>
 
+#include "rmt/platform/exclusive_listener.h"
 #include "rmt/security/secure_channel.h"
 
 namespace rmt::frp {
@@ -1039,10 +1040,8 @@ void RelaySecureGateway::Impl::async_start(StartHandler handler) {
         }
         std::error_code error;
         self->acceptor_.open(tcp::v4(), error);
-        if (!error) {
-            self->acceptor_.set_option(tcp::acceptor::reuse_address(true),
-                                       error);
-        }
+        // A busy user port must fail, never share a live Windows listener.
+        if (!error) error = platform::require_exclusive_listener(self->acceptor_);
         if (!error) {
             self->acceptor_.bind(
                 tcp::endpoint(asio::ip::address_v4::loopback(),
