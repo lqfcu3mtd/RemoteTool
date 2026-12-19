@@ -553,6 +553,14 @@ function(cbmk_shadow_default_manifest target)
     endif()
 endfunction()
 
+option(RMT_LITE_LOCAL "Build the attended, loopback-only Lite application pair" OFF)
+if(RMT_LITE_LOCAL)
+    if(NOT WIN32 OR RMT_INSECURE_DEV)
+        message(FATAL_ERROR "Lite requires a Windows build without Legacy executables")
+    endif()
+    add_subdirectory(apps/lite)
+endif()
+
 if(RMT_INSECURE_DEV)
     message(WARNING
         "Building Legacy plaintext programs for insecure development only. "

@@ -1,10 +1,15 @@
 # RemoteTool 开发状态
 
-- 更新日期：2026-09-27
-- 当前分支：`codex/frp-runtime-foundation`
+- 最近更新：Lite 0.2 同机内测（独立于三角色产品路线）
+- 当前分支：`codex/remotetool-lite`
 - 事实来源：本文件是项目进度、已知限制和发布状态的唯一真实来源
 
 ## 结论
+
+新增可选的 [Lite 同机内测](docs/LITE_LOCAL.md)，产物为 Windows x64 的 RemoteM.exe 和
+RemoteE.exe。控制、入口和目标均限定在同机 127.0.0.1。支持人工双向核对、多窗口、
+批量端口申请、审批、撤销和实际回环数据传输。身份和授权限单次连接。未接入跨机
+Direct、Relay、长期绑定、Windows 服务或公网发布，不能用于公司到现场的远程连接。
 
 当前仓库可用于显式 Legacy `insecure-dev` 隧道回归和 FRP Runtime 基础开发，**不能安全
 发布或部署到公网**。默认与 Release 构建不再生成 Legacy GUI，正式发布入口也会在任何
@@ -21,6 +26,7 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
 
 | 工作线 | 状态 | 已有事实 | 尚缺 |
 |---|---|---|---|
+| Lite 0.2 同机内测 | MSVC 和 MinGW 本机验证完成 | 可选 Win32 M/E、临时双向 TLS 核对、回环网关、同机审批与强制撤销 | 多平台人工验证和真实远程链路仍未完成，不替代阶段 F～H |
 | Legacy 两端原型 | 仅显式 Debug `insecure-dev` 可用，安全发布不合格 | 带警告文件名/UI/启动确认的两个 Win32 GUI、RMT/1、TCP Session、Loopback 转发 | 不进入正式版本；只作迁移和等价回归参考 |
 | FRP Runtime 基础 Tasks 1～6 | 已实现 | 固定 FRP、类型边界、清单校验、私有目录、秘密存储、并发安全释放 | 真实产品链路尚未消费这些能力 |
 | 产品 V2 架构与路线 | 已确认 | 三端职责、信任边界、配对、授权、服务、发布范围和实施顺序已固化；阶段 A 文档已更新 | 按阶段 F～H 继续实现 |
@@ -71,6 +77,27 @@ RemoteM / RemoteS / RemoteE + FRP 的产品边界已经重新确认并形成 V2 
   `build/release` 与 `build/frp`；预设检查预期编译器并拒绝缓存错配。
 
 ## 最新验证证据
+
+### Lite 0.2 本机双进程
+
+- 以 `-DRMT_LITE_LOCAL=ON` 显式配置，MSVC `windows-x64-debug` 和
+  MinGW `dev-mingw` 完整构建及 `ctest --preset <预设> -j 2 --output-on-failure`
+  均退出 0。每套 56 个注册项，54 通过、0 失败，真实 FRP STCP 测试缺运行时和证书环境
+  跳过，`multi_session_test` 仍禁用，两项均未计入通过。
+- MSVC `windows-x64-release` 采用静态 CRT。一次增量构建中 Ninja 未识别本机中文
+  /showIncludes 输出，模型测试对象沿用旧头文件布局，退出 0xc0000409。为 Lite 添加
+  明确头文件依赖，执行 `--clean-first` 后 `ctest --preset windows-x64-release -R '^lite_' -V`
+  3 项全部通过，退出 0。正式发布入口及 dist 未改变。
+- 双窗口测试通过原生控件核对两端、验证主机名与备注、默认授权与拒绝、记住与撤销。
+  双向各校验 131085 字节，撤销后已建立流终止，新连接被拒绝。另测同名现场隔离、
+  超时、无效前导、独占绑定、裁剪历史和交叉撤销。测试未使用真实 SSH 凭据。
+- 单独的同机互通检查使用 Release 双窗口、Windows OpenSSH 9.5p2 和一次性
+  AsyncSSH 2.25.0 测试服务，仅接受临时测试公钥和固定测试响应。SSH 认证与响应、
+  SCP 上传和 SFTP 下载通过，上传和下载分别与 1,048,613 字节随机原件逐字节一致。
+  测试工具不进入产品依赖，不使用日常 SSH 配置。此项未计入 CTest。
+- 此轮用 `tests/integration/lite_gui_smoke.py` 直接覆盖新程序。旧版
+  `tools/smoke_e2e.py` 只启动 Legacy 程序，本次未运行。Windows 10/11/Server 2016
+  实机界面矩阵、跨机 SSH/SCP/SFTP、跨机公网链路和正式签名均未验证。
 
 ### 2026-09-27：阶段 E 身份、配对、控制与 Relay 授权核心
 

@@ -4,6 +4,9 @@
 
 ## 1. 范围
 
+[Lite 同机内测](LITE_LOCAL.md) 使用隔离的临时连接和独立的应用消息子集，
+只复用 RMC1 帧编解码与安全通道。它不具备本规范的持久配对，也不与三角色产品互通。
+
 RMC1 是 RemoteM、RemoteE 与 RemoteS 之间的新产品控制协议，只承载配对、身份证明、
 映射状态、心跳和 Relay 授权控制。它必须运行在阶段 C 的已认证 `SecureChannel` 上，且与
 阶段 D 的 mapping-open 和业务字节流使用不同连接。Legacy `RMT/1`、`SESSION_DATA` 和任意

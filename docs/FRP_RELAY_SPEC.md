@@ -30,6 +30,9 @@ FRP 不直接连接现场目标。RemoteE STCP `localIP` / `localPort` 只能指
 
 ## 2. 监听面
 
+Windows 回环安全网关在绑定前请求独占地址。设置失败或端口冲突时不启动映射，
+不允许复用一个活动监听端口。该约束也适用于 [Lite 本机测试](LITE_LOCAL.md)。
+
 - RemoteS 对非回环地址只允许 `bindPort` 一个 TCP 监听；阶段 D 不启用 KCP、QUIC、HTTP(S)
   vhost、TCP mux、SSH gateway 或 Prometheus。阶段 E 只增加一个固定产品授权 HTTP plugin，
   plugin server 必须监听 `127.0.0.1`，不增加公网监听。
