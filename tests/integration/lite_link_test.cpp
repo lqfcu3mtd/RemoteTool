@@ -19,6 +19,7 @@ using Clock = std::chrono::steady_clock;
 using rmt::control::ControlFrame;
 using rmt::control::ControlMessageType;
 using rmt::lite::Link;
+using rmt::lite::LinkMode;
 using rmt::security::WindowsTlsIdentity;
 using Identity = std::shared_ptr<WindowsTlsIdentity>;
 
@@ -100,12 +101,19 @@ struct Pair {
         return wait_for(io, [complete] { return *complete == 2; });
     }
 
-    bool compare(const Identity& first, const Identity& second) {
+    bool start(const Identity& first, const Identity& second,
+               LinkMode m_mode, LinkMode e_mode) {
         if (!connect()) return false;
-        left = rmt::lite::make_link(std::move(socket_m), true, first, handlers(m));
-        right = rmt::lite::make_link(std::move(socket_e), false, second, handlers(e));
+        left = rmt::lite::make_link(std::move(socket_m), true, first, handlers(m), m_mode);
+        right = rmt::lite::make_link(std::move(socket_e), false, second, handlers(e), e_mode);
         left->start();
         right->start();
+        return true;
+    }
+
+    bool compare(const Identity& first, const Identity& second,
+                 LinkMode mode = LinkMode::Loopback) {
+        if (!start(first, second, mode, mode)) return false;
         if (!wait_for(io, [&] {
                 return (m->compares && e->compares) || m->failures || e->failures;
             })) return false;
@@ -116,8 +124,9 @@ struct Pair {
         return m->digits.size() == 6U && m->digits == e->digits;
     }
 
-    bool approve(const Identity& first, const Identity& second) {
-        if (!compare(first, second)) return false;
+    bool approve(const Identity& first, const Identity& second,
+                 LinkMode mode = LinkMode::Loopback) {
+        if (!compare(first, second, mode)) return false;
         left->confirm();
         io.run_for(70ms);
         RMT_CHECK(m->ready == 0 && e->ready == 0);
@@ -130,6 +139,104 @@ struct Pair {
         return true;
     }
 };
+
+void test_cross_mode_rejection(const Identity& m, const Identity& e) {
+    constexpr LinkMode modes[] = {LinkMode::Loopback, LinkMode::Presence, LinkMode::Ssh};
+    for (auto company_mode : modes) for (auto field_mode : modes) {
+        if (field_mode == company_mode) continue;
+        Pair pair;
+        if (!pair.start(m, e, company_mode, field_mode)) return;
+        if (!wait_for(pair.io, [&] { return pair.m->failures && pair.e->failures; })) return;
+        for (const auto& side : {pair.m, pair.e}) {
+            RMT_CHECK(side->failures == 1 && side->reason.find(L"L08") == 0);
+            RMT_CHECK(side->compares == 0 && side->ready == 0 && side->frames.empty());
+        }
+    }
+}
+
+void test_ssh_control(const Identity& m, const Identity& e) {
+    for (bool company : {false, true}) {
+        Pair pair;
+        if (!pair.approve(m, e, LinkMode::Ssh)) return;
+        const auto& sender = company ? pair.m : pair.e;
+        (company ? pair.left : pair.right)->send({
+            company ? ControlMessageType::Approval : ControlMessageType::MappingMutation, "{}"});
+        if (!wait_for(pair.io, [&] { return sender->failures == 1; })) return;
+        RMT_CHECK(sender->reason.find(L"L07") == 0);
+        RMT_CHECK(pair.m->frames.empty() && pair.e->frames.empty());
+    }
+}
+
+void test_presence_names(const Identity& m, const Identity& e) {
+    const std::string hostname = R"({"name":"LINE-01-PC"})";
+    {
+        Pair pair;
+        if (!pair.compare(m, e, LinkMode::Presence)) return;
+        pair.left->confirm();
+        pair.right->send({ControlMessageType::Status, hostname});
+        if (!wait_for(pair.io, [&] { return pair.e->failures != 0; })) return;
+        RMT_CHECK(pair.e->reason.find(L"L07") == 0);
+        RMT_CHECK(pair.m->ready == 0 && pair.e->ready == 0);
+        RMT_CHECK(pair.m->frames.empty() && pair.e->frames.empty());
+    }
+    Pair pair;
+    if (!pair.approve(m, e, LinkMode::Presence)) return;
+    const std::string renamed = u8R"({"name":"现场设备 01"})";
+    pair.right->send({ControlMessageType::Status, hostname});
+    pair.right->send({ControlMessageType::Status, renamed});
+    if (!wait_for(pair.io, [&] { return pair.m->frames.size() == 2U; })) return;
+    RMT_CHECK(pair.m->frames[0].type == ControlMessageType::Status);
+    RMT_CHECK(pair.m->frames[0].json_payload == hostname);
+    RMT_CHECK(pair.m->frames[1].type == ControlMessageType::Status);
+    RMT_CHECK(pair.m->frames[1].json_payload == renamed);
+    RMT_CHECK(pair.e->frames.empty());
+    RMT_CHECK(pair.m->failures == 0 && pair.e->failures == 0);
+}
+
+void test_presence_disconnect(const Identity& m, const Identity& e) {
+    for (bool company : {false, true}) {
+        Pair pair;
+        if (!pair.compare(m, e, LinkMode::Presence)) return;
+        const auto& survivor = company ? pair.e : pair.m;
+        (company ? pair.left : pair.right)->stop();
+        if (!wait_for(pair.io, [&] { return survivor->failures != 0; })) return;
+        RMT_CHECK(survivor->failures == 1 && survivor->reason.find(L"L19") == 0);
+        RMT_CHECK(survivor->ready == 0 && survivor->frames.empty());
+    }
+    Pair pair;
+    if (!pair.approve(m, e, LinkMode::Presence)) return;
+    for (unsigned i = 0; i < 17; ++i)
+        pair.right->send({ControlMessageType::Status, R"({"name":"E"})"});
+    if (!wait_for(pair.io, [&] { return pair.m->failures != 0; })) return;
+    RMT_CHECK(pair.m->reason.find(L"L24") == 0 && pair.m->frames.size() == 16U);
+}
+
+void test_presence_forbidden(const Identity& m, const Identity& e) {
+    const auto reject = [&](bool company, ControlFrame frame) {
+        Pair pair;
+        if (!pair.approve(m, e, LinkMode::Presence)) return;
+        const auto& sender = company ? pair.m : pair.e;
+        (company ? pair.left : pair.right)->send(std::move(frame));
+        if (!wait_for(pair.io, [&] { return sender->failures != 0; })) return;
+        RMT_CHECK(sender->failures == 1 && sender->reason.find(L"L07") == 0);
+        RMT_CHECK(pair.m->frames.empty() && pair.e->frames.empty());
+    };
+    reject(true, {ControlMessageType::Status, R"({"name":"M-01"})"});
+    reject(false, {ControlMessageType::Status, R"({"id":1,"local":2222})"});
+    reject(false, {ControlMessageType::Status, R"({"name":"E-01","id":1})"});
+    reject(false, {ControlMessageType::Status, R"({"name":"E","name":"F"})"});
+    reject(false, {ControlMessageType::Status, R"({"name":1})"});
+    reject(false, {ControlMessageType::Status, R"({"name":""})"});
+    reject(false, {ControlMessageType::Status,
+                   "{\"name\":\"" + std::string(129, 'a') + "\"}"});
+    for (bool company : {false, true}) {
+        for (auto type : {ControlMessageType::MappingMutation, ControlMessageType::Approval,
+                          ControlMessageType::Revocation, ControlMessageType::Error}) {
+            // A valid name body must never authorize another message type.
+            reject(company, {type, R"({"name":"E-01"})"});
+        }
+    }
+}
 
 void test_frames_and_disconnect(const Identity& m, const Identity& e) {
     Pair pair;
@@ -227,6 +334,11 @@ int main() {
     auto m = make_identity();
     auto e = make_identity();
     if (!m || !e) return 1;
+    test_cross_mode_rejection(m, e);
+    test_ssh_control(m, e);
+    test_presence_names(m, e);
+    test_presence_disconnect(m, e);
+    test_presence_forbidden(m, e);
     test_frames_and_disconnect(m, e);
     test_rejection(m, e);
     test_illegal_send(m, e, false, {ControlMessageType::Status, "{}"});

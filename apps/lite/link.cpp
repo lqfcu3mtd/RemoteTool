@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "rmt/config/strict_json.h"
 #include "rmt/control/secure_control_channel.h"
 #include "rmt/platform/secure_random.h"
 #include "rmt/security/pairing_transcript.h"
@@ -25,8 +26,14 @@ using control::ControlMessageType;
 using security::WindowsTlsIdentity;
 
 constexpr std::size_t kApplicationLimit = 8192;
-constexpr std::array<std::uint8_t, 4> kMagic{'R', 'L', 'T', '1'};
-constexpr std::size_t kPrefix = kMagic.size() + 1;
+constexpr std::array<std::uint8_t, 4> kLocalMagic{'R', 'L', 'T', '1'};
+constexpr std::array<std::uint8_t, 4> kPresenceMagic{'R', 'L', 'P', '1'};
+constexpr std::array<std::uint8_t, 4> kSshMagic{'R', 'L', 'S', '1'};
+const auto& magic_for(LinkMode mode) {
+    return mode == LinkMode::Ssh ? kSshMagic :
+           mode == LinkMode::Presence ? kPresenceMagic : kLocalMagic;
+}
+constexpr std::size_t kPrefix = kLocalMagic.size() + 1;
 constexpr auto kHandshakeTimeout = 12s;
 constexpr auto kConfirmationTimeout = 120s;
 constexpr auto kHeartbeatPeriod = 5s;
@@ -39,11 +46,12 @@ std::size_t hello_size(bool company) {
            (company ? security::kPairingSessionIdSize : 0U);
 }
 
-bool load_hello(const Bytes& bytes, bool company,
+bool load_hello(const Bytes& bytes, bool company, LinkMode mode,
                 security::PairingTranscriptInput& input) {
+    const auto& magic = magic_for(mode);
     if (bytes.size() != hello_size(company) ||
-        !std::equal(kMagic.begin(), kMagic.end(), bytes.begin()) ||
-        bytes[kMagic.size()] != (company ? 'M' : 'E')) {
+        !std::equal(magic.begin(), magic.end(), bytes.begin()) ||
+        bytes[magic.size()] != (company ? 'M' : 'E')) {
         return false;
     }
     auto p = bytes.data() + kPrefix;
@@ -57,11 +65,37 @@ bool load_hello(const Bytes& bytes, bool company,
     return nonce != security::PairingNonce{};
 }
 
-const char* confirmation(bool company) {
+const char* confirmation(bool company, LinkMode mode) {
+    // Bind the protocol choice inside TLS even if a cleartext prefix was altered.
+    if (mode == LinkMode::Presence)
+        return company ? R"({"presence":"M"})" : R"({"presence":"E"})";
+    if (mode == LinkMode::Ssh)
+        return company ? R"({"ssh":"M"})" : R"({"ssh":"E"})";
     return company ? R"({"lite":"M"})" : R"({"lite":"E"})";
 }
 
-bool application_frame(const ControlFrame& frame) {
+bool application_frame(const ControlFrame& frame, LinkMode mode, bool sender_is_company) {
+    if (mode == LinkMode::Presence) {
+        if (sender_is_company || frame.type != ControlMessageType::Status ||
+            frame.json_payload.size() > 384) return false;
+        auto result = config::parse_json(frame.json_payload, {2, 3});
+        const auto* obj = config::try_get_json_value(result);
+        const auto* name = obj ? obj->find("name") : nullptr;
+        return obj && obj->size() == 1 && name && name->is_string() &&
+               !name->try_as_string()->empty() && name->try_as_string()->size() <= 128;
+    }
+    if (mode == LinkMode::Ssh) {
+        if (frame.json_payload.size() > 2048) return false;
+        switch (frame.type) {
+        case ControlMessageType::MappingMutation: return sender_is_company;
+        case ControlMessageType::Approval: return !sender_is_company;
+        case ControlMessageType::Revocation:
+        case ControlMessageType::Status:
+        case ControlMessageType::Error: return true;
+        default: return false;
+        }
+    }
+    if (mode != LinkMode::Loopback) return false;
     if (frame.json_payload.size() > kApplicationLimit) return false;
     switch (frame.type) {
     case ControlMessageType::Status:
@@ -77,37 +111,41 @@ bool application_frame(const ControlFrame& frame) {
 
 // The window pumps one io_context. Async operations never own the Link, so
 // closing a site drops all future callbacks even while a read is in flight.
-class LocalLink final : public Link, public std::enable_shared_from_this<LocalLink> {
+class SessionLink final : public Link, public std::enable_shared_from_this<SessionLink> {
     enum class Phase { New, Starting, Compare, Confirming, Online, Failed, Stopped };
 
 public:
-    LocalLink(Tcp::socket socket, bool company,
-              std::shared_ptr<WindowsTlsIdentity> identity, Callbacks callbacks)
+    SessionLink(Tcp::socket socket, bool company, std::shared_ptr<WindowsTlsIdentity> identity,
+                Callbacks callbacks, LinkMode mode)
         : socket_(std::make_shared<Tcp::socket>(std::move(socket))),
           timer_(socket_->get_executor()),
-          company_(company), identity_(std::move(identity)),
+          company_(company), mode_(mode), identity_(std::move(identity)),
           callbacks_(std::move(callbacks)) {}
 
-    ~LocalLink() override { stop(); }
+    ~SessionLink() override { stop(); }
 
     void start() override {
         if (phase_ != Phase::New) return;
         phase_ = Phase::Starting;
         std::error_code ec;
         const auto loopback = asio::ip::address_v4::loopback();
-        if (!identity_ || !callbacks_.compare || !callbacks_.ready ||
+        const auto local = socket_->local_endpoint(ec).address();
+        if (ec || !local.is_v4()) return fail(L"L01 · 本地连接地址无效");
+        const auto remote = socket_->remote_endpoint(ec).address();
+        if (ec || !remote.is_v4() || !identity_ || !callbacks_.compare || !callbacks_.ready ||
             !callbacks_.receive || !callbacks_.failure ||
-            socket_->local_endpoint(ec).address() != loopback || ec ||
-            socket_->remote_endpoint(ec).address() != loopback || ec) {
-            return fail(L"L01 · 需要有效身份及本机回环连接");
+            (mode_ != LinkMode::Presence && mode_ != LinkMode::Ssh &&
+             (mode_ != LinkMode::Loopback || local != loopback || remote != loopback))) {
+            return fail(L"L01 · 连接地址或身份不符合当前模式");
         }
-        deadline(kHandshakeTimeout, L"L02 · 本机连接握手超时");
+        deadline(kHandshakeTimeout, L"L02 · 连接握手超时");
         auto bytes = std::make_shared<Bytes>(hello_size(company_));
-        std::copy(kMagic.begin(), kMagic.end(), bytes->begin());
-        (*bytes)[kMagic.size()] = company_ ? 'M' : 'E';
+        const auto& magic = magic_for(mode_);
+        std::copy(magic.begin(), magic.end(), bytes->begin());
+        (*bytes)[magic.size()] = company_ ? 'M' : 'E';
         platform::WindowsSecureRandom random;
         auto result = random.fill(bytes->data() + kPrefix, bytes->size() - kPrefix);
-        if (!frp::frp_value(result) || !load_hello(*bytes, company_, transcript_)) {
+        if (!frp::frp_value(result) || !load_hello(*bytes, company_, mode_, transcript_)) {
             return fail(L"L03 · 无法生成核对所需的随机数");
         }
         // Composed operations retain a reference to their stream even when
@@ -134,12 +172,12 @@ public:
             if (!self->control_) return self->fail(L"L06 · 控制通道未就绪");
             // Both sides must send and receive a role-specific confirmation
             // on this TLS session before either may dispatch an application frame.
-            self->write({ControlMessageType::Heartbeat, confirmation(self->company_)}, true);
+            self->write({ControlMessageType::Heartbeat, confirmation(self->company_, self->mode_)}, true);
         });
     }
 
     void send(ControlFrame frame) override {
-        if (phase_ != Phase::Online || !application_frame(frame)) {
+        if (phase_ != Phase::Online || !application_frame(frame, mode_, company_)) {
             return fail(L"L07 · 当前状态或消息类型不允许发送");
         }
         write(std::move(frame));
@@ -171,7 +209,7 @@ private:
                 auto self = weak.lock();
                 if (!self || self->phase_ != Phase::Starting) return;
                 if (error || n != bytes->size() ||
-                    !load_hello(*bytes, !self->company_, self->transcript_)) {
+                    !load_hello(*bytes, !self->company_, self->mode_, self->transcript_)) {
                     return self->fail(kHelloError);
                 }
                 self->handshake();
@@ -181,7 +219,7 @@ private:
     void handshake() {
         security::SecureChannelOptions options;
         // Exporter role order is fixed by SecureChannel, independently of
-        // which process accepted the loopback TCP connection.
+        // which process accepted the TCP connection.
         options.role = company_ ? security::SecureChannelRole::Client
                                 : security::SecureChannelRole::Server;
         options.peer_authentication = security::SecureChannelPeerAuthentication::Pairing;
@@ -217,6 +255,13 @@ private:
                 }
                 self->phase_ = Phase::Compare;
                 self->deadline(kConfirmationTimeout, kVerifyTimeout);
+                if (self->mode_ != LinkMode::Loopback) {
+                    self->tls_->async_wait_pairing_input([weak](auto result) {
+                        auto current = weak.lock();
+                        if (current && current->phase_ == Phase::Compare && result)
+                            current->fail(L"L19 · 对端已离开，核对已取消");
+                    });
+                }
                 self->callbacks_.compare(std::move(digits));
             });
     }
@@ -250,7 +295,7 @@ private:
         if (phase_ == Phase::Confirming) {
             if (Clock::now() >= timer_.expiry()) return fail(kVerifyTimeout);
             if (frame.type != ControlMessageType::Heartbeat ||
-                frame.json_payload != confirmation(!company_)) {
+                frame.json_payload != confirmation(!company_, mode_)) {
                 return fail(L"L15 · 对端未正确确认本次配对");
             }
             phase_ = Phase::Online;
@@ -260,11 +305,20 @@ private:
         } else if (phase_ == Phase::Online) {
             const auto now = Clock::now();
             if (now - last_received_ >= kIdleTimeout) return fail(L"L18 · 对端心跳超时");
+            if (mode_ != LinkMode::Loopback) {
+                if (now >= rate_reset_) {
+                    rate_reset_ = now + 5s;
+                    received_ = 0;
+                }
+                if (++received_ > (mode_ == LinkMode::Ssh ? 64U : 16U))
+                    return fail(L"L24 · 控制消息过于频繁");
+            }
             last_received_ = now;
             if (frame.type == ControlMessageType::Heartbeat) {
                 if (frame.json_payload != "{}") return fail(L"L16 · 心跳消息无效");
             } else {
-                if (!application_frame(frame)) return fail(L"L17 · 不支持的控制消息");
+                if (!application_frame(frame, mode_, !company_))
+                    return fail(L"L17 · 当前模式不支持该消息");
                 callbacks_.receive(std::move(frame));
             }
         }
@@ -307,12 +361,15 @@ private:
     std::shared_ptr<Tcp::socket> socket_;
     asio::steady_timer timer_;
     const bool company_;
+    const LinkMode mode_;
     std::shared_ptr<WindowsTlsIdentity> identity_;
     Callbacks callbacks_;
     Phase phase_ = Phase::New;
     security::PairingTranscriptInput transcript_{};
     security::TlsSpkiPin remote_{};
     Clock::time_point last_received_{};
+    Clock::time_point rate_reset_{};
+    unsigned received_ = 0;
     std::shared_ptr<security::SecureChannel> tls_;
     std::shared_ptr<control::SecureControlChannel> control_;
 };
@@ -321,9 +378,9 @@ private:
 
 std::shared_ptr<Link> make_link(Tcp::socket socket, bool company,
                                 std::shared_ptr<WindowsTlsIdentity> identity,
-                                Callbacks handlers) {
-    return std::make_shared<LocalLink>(std::move(socket), company,
-                                       std::move(identity), std::move(handlers));
+                                Callbacks handlers, LinkMode mode) {
+    return std::make_shared<SessionLink>(std::move(socket), company,
+                                         std::move(identity), std::move(handlers), mode);
 }
 
 }  // namespace rmt::lite

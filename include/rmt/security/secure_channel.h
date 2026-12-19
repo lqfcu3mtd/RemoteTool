@@ -100,6 +100,10 @@ public:
     // never sent over this channel and never logged.
     void async_derive_pairing_code(std::vector<std::uint8_t> context,
                                    PairingCodeHandler handler);
+    // One-shot readiness probe during the manual comparison. Reports an
+    // error on early disconnect, without reading or authorizing peer data.
+    // Success means ciphertext is pending, never that pairing succeeded.
+    void async_wait_pairing_input(CompletionHandler handler);
     void async_confirm_pairing(bool codes_match, CompletionHandler handler);
 
     // Read and write callbacks are always serialized on the channel strand.

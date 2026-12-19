@@ -10,7 +10,10 @@
 
 namespace rmt::lite {
 
-// The caller runs a single io_context. Connections must be loopback at both ends.
+// The caller runs a single io_context. Only the loopback protocol supports
+// mappings. The separate presence protocol admits name updates E -> M only.
+enum class LinkMode { Loopback, Presence, Ssh };
+
 struct Callbacks {
     std::function<void(std::string)> compare;
     std::function<void(security::TlsSpkiPin)> ready;
@@ -29,6 +32,6 @@ public:
 
 std::shared_ptr<Link> make_link(asio::ip::tcp::socket socket, bool company,
                                 std::shared_ptr<security::WindowsTlsIdentity> identity,
-                                Callbacks handlers);
+                                Callbacks handlers, LinkMode mode = LinkMode::Loopback);
 
 }  // namespace rmt::lite

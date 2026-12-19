@@ -342,6 +342,38 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
             });
     }
 
+    void wait_pairing_input(CompletionHandler handler) {
+        auto self = shared_from_this();
+        asio::post(strand_, [self, handler = std::move(handler)]() mutable {
+            if (!handler) return;
+            if (self->state_.load() != SecureChannelState::PairingPending ||
+                !self->pairing_code_derived_ || self->pairing_probe_started_) {
+                handler(make_error(SecureChannelErrorCode::InvalidState,
+                                   "pairing input can only be observed once during comparison"));
+                return;
+            }
+            self->pairing_probe_started_ = true;
+            self->socket_.async_wait(asio::ip::tcp::socket::wait_read,
+                asio::bind_executor(self->strand_,
+                    [self, handler = std::move(handler)](std::error_code error) mutable {
+                        if (self->state_.load() != SecureChannelState::PairingPending) {
+                            handler(make_error(SecureChannelErrorCode::Cancelled,
+                                               "pairing comparison ended"));
+                            return;
+                        }
+                        const auto bytes = error ? 0U : self->socket_.available(error);
+                        if (error || bytes == 0) {
+                            const auto reason = make_error(SecureChannelErrorCode::PeerClosed,
+                                                           "peer left during comparison");
+                            self->fail(reason);
+                            handler(reason);
+                            return;
+                        }
+                        handler(ok_error());
+                    }));
+        });
+    }
+
     void confirm_pairing(bool codes_match, CompletionHandler handler) {
         auto self = shared_from_this();
         asio::post(strand_, [self, codes_match,
@@ -968,6 +1000,7 @@ struct SecureChannel::Impl : public std::enable_shared_from_this<Impl> {
     mutable std::mutex pin_mutex_;
     std::optional<TlsSpkiPin> remote_pin_;
     bool pairing_code_derived_ = false;
+    bool pairing_probe_started_ = false;
 
     std::deque<ReadRequest> read_queue_;
     std::vector<std::uint8_t> encrypted_buffer_;
@@ -1741,6 +1774,10 @@ void SecureChannel::async_handshake(CompletionHandler handler) {
 void SecureChannel::async_derive_pairing_code(
     std::vector<std::uint8_t> context, PairingCodeHandler handler) {
     impl_->derive_pairing_code(std::move(context), std::move(handler));
+}
+
+void SecureChannel::async_wait_pairing_input(CompletionHandler handler) {
+    impl_->wait_pairing_input(std::move(handler));
 }
 
 void SecureChannel::async_confirm_pairing(bool codes_match,
